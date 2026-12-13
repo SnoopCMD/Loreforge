@@ -141,9 +141,9 @@ export const SCENE_TOOL: Anthropic.Tool = {
       },
       location: {
         type: "string",
-        description: "Nom du lieu courant, tel qu'écrit dans le canon (ou nom inventé).",
+        description: "Nom du lieu courant, exactement comme dans le codex ou le canon (ou nom inventé).",
       },
-      present: { ...strList, description: "PNJ présents dans la scène, par leur nom." },
+      present: { ...strList, description: "PNJ présents dans la scène, par leur nom exact du codex s'ils y figurent." },
       hotspots: {
         type: "array",
         description: "Éléments cliquables de la scène (PNJ, objets, sorties).",

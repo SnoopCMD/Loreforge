@@ -140,6 +140,8 @@ export interface SystemPromptInput {
   /** Table partagée : le MJ s'adresse à plusieurs personnages nommés. */
   multiplayer?: boolean;
   canonMd: string;
+  /** Index des noms du codex (R2.2) ; vide si l'univers n'a pas de codex. */
+  codexIndex?: string;
   scores: RichnessScores | null;
   gaps: RichnessGap[];
   /** Retours d'auteur de sessions passées (contexte à honorer). */
@@ -223,6 +225,17 @@ Décris avec ces matières, cette lumière et cette échelle. En cas de désacco
 entre une image et le canon, le canon gagne toujours.`
     : "";
 
+  const codexBlock = input.codexIndex
+    ? `
+== CODEX (noms officiels) ==
+Les lieux, personnages et autres entités de l'univers, tels que l'auteur les a
+fichés. Dans scene_update, nomme-les EXACTEMENT ainsi : c'est ce qui relie la
+scène à leurs fiches. Un nom absent de cette liste reste possible (une
+invention de la partie), mais ne déforme jamais un nom qui y figure.
+${input.codexIndex}
+`
+    : "";
+
   return `Tu es le Maître de Jeu de l'univers « ${input.bibleTitle} ».
 
 == CANON (source de vérité absolue) ==
@@ -232,7 +245,7 @@ section qui le précède au niveau supérieur — par exemple, chaque trame et s
 détails sont regroupés sous « Trames & conflits actifs ». Lis chaque passage
 dans le contexte de ses titres parents.
 ${canon}
-
+${codexBlock}
 == PROFIL DE RICHESSE ==
 Scores : ${scoresLine}
 Lacunes détectées :
@@ -356,8 +369,9 @@ pour le joueur — ne le recopie jamais, n'y fais jamais référence expliciteme
 RÈGLE NON NÉGOCIABLE : chaque tour se termine par UN appel à l'outil
 scene_update, juste après la narration, et par rien d'autre. Il est invisible
 pour le joueur ; c'est lui qui dessine l'écran de jeu.
-- location : le lieu où se trouve la scène, avec le nom du canon s'il existe.
-- present : les PNJ présents, par leur nom.
+- location : le lieu où se trouve la scène, avec son nom exact du codex (ou
+  du canon) s'il existe.
+- present : les PNJ présents, par leur nom exact du codex s'ils y figurent.
 - hotspots : 2 à 5 éléments que le joueur peut toucher du doigt — un PNJ à
   qui parler (talk), un objet ou un détail à examiner (inspect), une sortie
   (travel, target = le lieu visé), un objet à utiliser (use). Label court, à
@@ -452,6 +466,8 @@ export function buildTurnContext(
      * or les joueurs vont et viennent. */
     characters?: TurnCharacter[];
     canonExcerpts?: string | null;
+    /** Fiches du codex pour le lieu et les PNJ de la scène en cours (R2.2). */
+    sceneSheets?: string;
   } = {},
 ): string {
   const facts = state.facts.length
@@ -480,11 +496,18 @@ ${opts.canonExcerpts}
 `
     : "";
 
+  const sheetsBlock = opts.sceneSheets
+    ? `
+Fiches du codex pour la scène en cours (lieu et PNJ présents) :
+${opts.sceneSheets}
+`
+    : "";
+
   return `[CONTEXTE DU TOUR — vérité serveur, invisible pour le joueur, ne jamais recopier]
 ${fiches}
 Faits établis (jamais contredits) :
 ${facts}
-${excerptsBlock}[FIN DU CONTEXTE]`;
+${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
 }
 
 /** Un personnage à la table, tel que le contexte de tour le décrit au MJ. */

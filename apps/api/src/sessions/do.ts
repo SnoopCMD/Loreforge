@@ -54,6 +54,15 @@ import {
   type LoreFiche,
 } from "./lore";
 import { retrieveCanonExcerpts } from "../rag/store";
+import {
+  buildCodexIndex,
+  buildSceneSheets,
+  resolveSceneRefs,
+  toCodexEntry,
+  type CodexEntry,
+  type SceneRefs,
+} from "./codex-context";
+import { listEntries } from "../codex/db";
 import { assembleMessages } from "./history";
 import {
   normalizeScene,
@@ -391,6 +400,8 @@ export function normalizeTrame(value: unknown): string | null | undefined {
 export class GameSession extends DurableObject<Env> {
   /** Cache mémoire du canon (relu depuis D1 à chaque réveil du DO). */
   private canonCache: string | null = null;
+  /** Codex de l'univers (R2.2), relu depuis D1 au premier besoin, comme le canon. */
+  private codexCache: CodexEntry[] | null = null;
 
   /**
    * Synthèses vocales d'acte en cours, par index. Le DO traite une requête à
@@ -1404,6 +1415,8 @@ export class GameSession extends DurableObject<Env> {
           },
         ]),
       ),
+      // Lieu et PNJ de la dernière scène, reliés au codex (R2.2, pour R3).
+      scene_refs: (await this.ctx.storage.get<SceneRefs>("scene_refs")) ?? null,
       turn_count: state.turn_count,
       // Actions déjà soumises pour le tour en cours. Un rechargement en plein
       // tour simultané doit retrouver qui est prêt — et l'hôte son forçage.
@@ -2398,7 +2411,11 @@ export class GameSession extends DurableObject<Env> {
           await send("narration", { text: joined });
           display += joined;
         }
-        await send("scene", scene);
+        // Lieu et PNJ reliés au codex : le tour suivant reçoit leurs fiches,
+        // et l'écran de scène (R3) leurs portraits et décors.
+        const refs = resolveSceneRefs(scene, await this.ensureCodex(meta.bibleId));
+        await this.ctx.storage.put("scene_refs", refs);
+        await send("scene", { ...scene, refs });
       }
 
       // Garde-fou de fin de tour (§7) : si le tour retombe fermé (ni question
@@ -2682,10 +2699,26 @@ export class GameSession extends DurableObject<Env> {
     state: GameState,
     canonExcerpts?: string | null,
   ): Promise<string> {
+    const refs = (await this.ctx.storage.get<SceneRefs>("scene_refs")) ?? null;
     return buildTurnContext(state, {
       characters: turnCharacters(state, await this.roster(meta)),
       canonExcerpts,
+      sceneSheets: buildSceneSheets(refs, await this.ensureCodex(meta.bibleId)),
     });
+  }
+
+  /** Entrées du codex de l'univers ; vide si l'univers n'en a pas. */
+  private async ensureCodex(bibleId: string): Promise<CodexEntry[]> {
+    if (this.codexCache === null) {
+      try {
+        this.codexCache = (await listEntries(this.env.DB, bibleId)).map(toCodexEntry);
+      } catch (err) {
+        // Le codex enrichit le contexte, il ne doit jamais bloquer un tour.
+        console.error(`[game-session] codex illisible ${bibleId} :`, err);
+        this.codexCache = [];
+      }
+    }
+    return this.codexCache;
   }
 
   /** Canon Markdown de la bible, relu depuis D1 au premier besoin. */
@@ -2854,6 +2887,7 @@ export class GameSession extends DurableObject<Env> {
           // cache ephemeral et doit rester identique à l'octet près.
           multiplayer: (meta.mode ?? "solo") === "table",
           canonMd: canon,
+          codexIndex: buildCodexIndex(await this.ensureCodex(meta.bibleId)),
           scores: meta.scores,
           gaps: meta.gaps,
           authorFeedback: meta.authorFeedback ?? [],
