@@ -451,3 +451,28 @@ cosmologie forte (9), trames mappées (8), personnages semi-développés (6),
 géographie faible (4), ton implicite (5) — profil global ~7/10. C'est le
 profil cible : assez riche pour la fidélité, assez troué pour que la boucle
 de canonisation ait de la valeur dès la première session.
+
+---
+
+## 11. Refonte « point & click » (décembre 2026)
+
+Audit et plan complets : [docs/REFONTE-audit.md](docs/REFONTE-audit.md). Les
+sections ci-dessus restent valables pour le back tant qu'une phase de la refonte
+ne les remplace pas explicitement.
+
+### 11.1 Décisions actées
+
+| Sujet | Décision |
+|-|-|
+| Thème | Un **thème principal** hors session (accueil, atelier auteur) + un **thème par univers** appliqué en session. Les thèmes sont des jeux de variables CSS posés sur un conteneur (`data-theme`), dès R0. |
+| Front | Nouvelle app `apps/web` : **Svelte 5 + Vite + TypeScript**, build statique servi par le Worker sous `/v2/` pendant la transition. |
+| Cartes (R4) | Carte fournie par l'auteur affichée en pan/zoom avec marqueurs (Leaflet, `CRS.Simple`). À défaut d'image, **carte générée procéduralement** en SVG à partir des lieux du codex (régions, routes, style parchemin), sans IA d'illustration. |
+| Images | **Fournies par l'auteur uniquement.** Génération IA éventuellement envisagée plus tard pour de petites icônes, jamais pour les illustrations. |
+| Ancien front | Coupé dès que R3 (écran de scène) est jouable. |
+
+### 11.2 Phases
+
+R0 assainissement + socle `apps/web` · R1 codex d'entités · R2 protocole MJ v2
+(sortie structurée `scene_update`, mémoire par chapitres) · R3 écran de scène ·
+R4 menu de jeu (Carte, Quêtes, Inventaire, Personnage, Chroniques) · R5 atelier
+auteur (éditeur de carte, assets, éditeur de thème d'univers) · R6 finitions.

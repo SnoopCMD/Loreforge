@@ -5,3 +5,5 @@ dist/
 .dev.vars.*
 coverage/
 *.log
+# Build du nouveau front (apps/web → servi par le Worker sous /v2/)
+apps/api/public/v2/

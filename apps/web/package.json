@@ -1,0 +1,23 @@
+{
+  "name": "@loreforge/web",
+  "private": true,
+  "type": "module",
+  "description": "Nouveau front Loreforge (refonte point & click, SPEC §11). Servi par le Worker sous /v2/ pendant la transition.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@app/core": "*"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tsconfig/svelte": "^5.0.9",
+    "svelte": "^5.61.0",
+    "svelte-check": "^4.8.0",
+    "typescript": "^5.8.0",
+    "vite": "^8.4.2"
+  }
+}

@@ -12,14 +12,26 @@ apps/api/          Worker API (Hono) + assets statiques
   migrations/      Migrations D1
   src/             Code du Worker
   test/            Tests (vitest + @cloudflare/vitest-pool-workers)
+  public/          Front actuel (servi sur /) ; public/v2/ = build de apps/web (ignoré par git)
+apps/web/          Nouveau front de la refonte (Svelte 5 + Vite), servi sous /v2/
+  src/lib/theme/   Design system : tokens (thème principal) + thème d'univers
+  src/lib/ui/      Composants de base (Panel, TabBar, Button…)
+packages/core/     Logique sans DOM partagée (labels, SSE, transport)
+docs/              Audit et plan de refonte (REFONTE-audit.md)
 ```
 
 ## Démarrage
 
 ```sh
 npm install
-npm run dev            # wrangler dev sur http://localhost:8787
+npm run dev            # wrangler dev sur http://localhost:8787 (nécessite `wrangler login` : binding AI distant)
+npm run build:web      # construit apps/web dans apps/api/public/v2 → http://localhost:8787/v2/
+npm run dev:web        # ou : Vite en direct sur http://localhost:5173/v2/ (API proxifiée vers :8787)
 ```
+
+Sans connexion Cloudflare, `npx wrangler dev -c apps/api/wrangler.test.jsonc`
+sert l'API et les deux fronts sans les bindings distants (pas de RAG ni d'IA
+Workers). La vitrine du design system est sur `/v2/#/design`.
 
 Au premier lancement, appliquer les migrations sur la base locale :
 

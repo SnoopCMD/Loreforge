@@ -1,0 +1,209 @@
+/* Loreforge — design system (SPEC §11).
+ *
+ * THÈME PRINCIPAL « Papier » : hors session (accueil, bibliothèque, atelier).
+ * Le confort d'une page imprimée — fond papier, encre, grain discret — et une
+ * écriture moderne : typo éditoriale, beaucoup d'air, accents de couleur
+ * francs mais rares. Neutre de genre : ni fantasy, ni SF, pour laisser chaque
+ * univers apporter sa propre ambiance.
+ *
+ * THÈME D'UNIVERS : en session, un conteneur `[data-theme-scope]` reçoit les
+ * 8 couleurs de base de la palette de l'univers ; universe.ts en dérive les
+ * autres tokens (clairs ou sombres selon le fond). Les composants ne lisent
+ * QUE les tokens `--lf-*`.
+ */
+
+:root {
+  /* ── Couleurs de base (les 8 qu'un univers surcharge) ────────────────── */
+  --lf-bg: #e9e4da;          /* papier : fond de page */
+  --lf-surface: #f4f0e8;     /* feuille : panneaux, cartes */
+  --lf-accent: #a8381f;      /* rouille : identité, CTA, sélection */
+  --lf-live: #2d6a6c;        /* sarcelle : le vivant (IA au travail, dés, liens) */
+  --lf-danger: #a3302b;      /* danger, suppression, Souffle */
+  --lf-text: #171512;        /* encre */
+  --lf-text-dim: #665e52;    /* encre délavée : texte secondaire */
+  --lf-border: #d6cfc2;      /* trait */
+
+  /* ── Dérivés du thème principal (recalculés en JS pour un univers) ───── */
+  --lf-bg-deep: #e5ddcf;
+  --lf-surface-raised: #fbf8f2;
+  --lf-surface-sunken: #ebe5d9;
+  --lf-border-strong: #b9ad99;
+  --lf-accent-strong: #8a2d18;
+  --lf-accent-soft: rgb(168 56 31 / 0.12);
+  --lf-live-soft: rgb(45 106 108 / 0.12);
+  --lf-on-accent: #fff9f2;
+  --lf-text-faint: #958b7c;
+  --lf-shadow-sm: 0 1px 2px rgb(60 45 25 / 0.06), 0 1px 1px rgb(60 45 25 / 0.04);
+  --lf-shadow: 0 1px 2px rgb(60 45 25 / 0.05), 0 12px 32px -12px rgb(60 45 25 / 0.22);
+  --lf-shadow-lg: 0 2px 4px rgb(60 45 25 / 0.05), 0 32px 64px -24px rgb(60 45 25 / 0.35);
+  --lf-scheme: light;
+
+  /* ── Encre : bandeaux et zones sombres du thème principal ────────────── */
+  --lf-ink: #171512;
+  --lf-ink-raised: #23201b;
+  --lf-ink-line: #3b352d;
+  --lf-on-ink: #eee8dd;
+  --lf-on-ink-dim: #a69d8f;
+
+  /* ── Typographie ─────────────────────────────────────────────────────── */
+  /* Display : grotesque condensée très grasse — affiche, impact. */
+  --lf-font-display: "Anton", "Impact", "Arial Narrow", sans-serif;
+  /* Libellés, navigation, boutons, numéros : condensée de la même famille d’esprit. */
+  --lf-font-label: "Barlow Condensed", "Arial Narrow", sans-serif;
+  /* Lecture longue (lore, narration) : serif de texte, confortable. */
+  --lf-font-story: "Newsreader", Georgia, serif;
+  /* Interface : grotesque moderne. */
+  --lf-font-ui: "Geist", "Inter", system-ui, sans-serif;
+  --lf-font-mono: "Geist Mono", ui-monospace, monospace;
+
+  --lf-text-xs: 0.75rem;
+  --lf-text-sm: 0.875rem;
+  --lf-text-md: 1rem;
+  --lf-text-lg: 1.125rem;
+  --lf-text-xl: 1.5rem;
+  --lf-text-2xl: 2.25rem;
+  --lf-text-3xl: clamp(2.5rem, 5.5vw, 4.25rem);
+  --lf-text-hero: clamp(3.25rem, 7.6vw, 8.25rem);
+
+  /* ── Espacements, rayons, mouvement ──────────────────────────────────── */
+  --lf-space-1: 0.25rem;
+  --lf-space-2: 0.5rem;
+  --lf-space-3: 0.75rem;
+  --lf-space-4: 1rem;
+  --lf-space-5: 1.25rem;
+  --lf-space-6: 1.5rem;
+  --lf-space-8: 2rem;
+  --lf-space-10: 2.5rem;
+  --lf-space-12: 3rem;
+  --lf-space-16: 4rem;
+  --lf-space-24: 6rem;
+
+  --lf-radius-sm: 3px;
+  --lf-radius-md: 5px;
+  --lf-radius-lg: 8px;
+  --lf-radius-xl: 12px;
+  --lf-radius-pill: 999px;
+
+  --lf-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --lf-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --lf-dur-fast: 140ms;
+  --lf-dur: 240ms;
+  --lf-dur-slow: 480ms;
+
+  /* Grain de papier : bruit fractal très léger, en multiply. */
+  --lf-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.35 0 0 0 0 0.28 0 0 0 0 0.18 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+[data-theme-scope] {
+  color: var(--lf-text);
+  color-scheme: var(--lf-scheme);
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html {
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  min-height: 100dvh;
+  background: var(--lf-bg) var(--lf-grain);
+  color: var(--lf-text);
+  font-family: var(--lf-font-ui);
+  font-size: var(--lf-text-md);
+  line-height: 1.55;
+  overflow-x: clip;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+a {
+  color: inherit;
+}
+
+::selection {
+  background: var(--lf-accent-soft);
+}
+
+:focus-visible {
+  outline: 2px solid var(--lf-live);
+  outline-offset: 2px;
+  border-radius: var(--lf-radius-sm);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ── Transitions entre écrans (View Transitions API, voir router) ────── */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-old(lf-page) {
+  animation: lf-page-out var(--lf-dur) var(--lf-ease) both;
+}
+::view-transition-new(lf-page) {
+  animation: lf-page-in var(--lf-dur-slow) var(--lf-ease-out) both;
+}
+
+@keyframes lf-page-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+    filter: blur(2px);
+  }
+}
+@keyframes lf-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(4px);
+  }
+}
+
+@keyframes lf-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::view-transition-old(lf-page),
+  ::view-transition-new(lf-page) {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

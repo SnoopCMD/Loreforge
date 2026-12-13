@@ -7,8 +7,10 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @loreforge/api",
+    "dev:web": "npm run dev -w @loreforge/web",
+    "build:web": "npm run build -w @loreforge/web",
     "test": "npm run test -w @loreforge/api",
-    "typecheck": "npm run typecheck -w @loreforge/api",
-    "deploy": "npm run deploy -w @loreforge/api"
+    "typecheck": "npm run typecheck -w @loreforge/api && npm run check -w @loreforge/web",
+    "deploy": "npm run build:web && npm run deploy -w @loreforge/api"
   }
 }

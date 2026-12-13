@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "@loreforge/api"],
+      "port": 8787
+    },
+    {
+      "name": "api-offline",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["wrangler", "dev", "-c", "apps/api/wrangler.test.jsonc", "--port", "8788"],
+      "port": 8788
+    }
+  ]
+}
