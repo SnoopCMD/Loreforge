@@ -15,6 +15,8 @@ import {
   type SessionState,
   type SkillEntry,
   type TalkPhase,
+  emptyJournal,
+  type Journal,
 } from "../api";
 import { universeThemeVars, type Palette } from "../theme/universe";
 import { openStream } from "./stream";
@@ -54,6 +56,8 @@ export class Game {
   souffle = $state(3);
   souffleMax = $state(3);
   facts = $state<string[]>([]);
+  /** Menu de jeu (R4) : lieux, rencontres, quêtes, inventaire. */
+  journal = $state<Journal>(emptyJournal());
   skills = $state<SkillEntry[]>([]);
 
   codex = $state<Map<string, CodexEntry>>(new Map());
@@ -89,6 +93,7 @@ export class Game {
     this.souffleMax = state.souffle_max;
     this.facts = state.facts;
     this.skills = state.skills;
+    this.journal = state.journal ?? emptyJournal();
     const feed: FeedItem[] = [];
     state.log.forEach((entry, i) => {
       // Quitter une conversation se raconte dans le récit principal.
@@ -123,6 +128,11 @@ export class Game {
 
   private turnBody(text: string, phase: TalkPhase, talk = this.talk) {
     return talk ? { player_input: text, talk: { with: talk, phase } } : { player_input: text };
+  }
+
+  /** Voyage depuis la carte : une action comme une autre, racontée par le MJ. */
+  travel(place: string): Promise<void> {
+    return this.act(`Je me rends à ${place}.`);
   }
 
   /** Aborde un ou plusieurs personnages présents. */
@@ -240,6 +250,9 @@ export class Game {
         },
         error: (e: { error?: string }) => {
           this.error = new ApiError(e.error ?? "generation_failed", 500).message;
+        },
+        journal: (j: Journal) => {
+          this.journal = j;
         },
         act_closing: () => {
           this.closingAct = true;

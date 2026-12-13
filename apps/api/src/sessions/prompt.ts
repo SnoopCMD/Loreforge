@@ -358,6 +358,19 @@ phrase. Les faits établis te
 sont refournis chaque tour dans le CONTEXTE DU TOUR et ne sont jamais
 contredits, même si la scène d'origine est sortie de l'historique.
 
+== QUÊTES ET INVENTAIRE ==
+Le joueur suit ses quêtes et son inventaire dans un menu : tiens-les à jour
+dans patch.quests et patch.items, UNIQUEMENT quand ils changent ce tour.
+- Quête : dès qu'un but durable se dessine (une mission acceptée, une piste
+  que le personnage décide de suivre), status « active » et un objectif
+  courant concret (« Trouver qui a vendu la fiole »). Étape franchie →
+  step + nouvel objectif. Réussite → « done », échec → « failed ». Garde
+  toujours le même nom, celui du codex quand la quête y figure.
+- Objet : seulement les objets notables (clé, arme, relique, preuve, argent en
+  quantité), gagnés (gain) ou perdus, donnés, détruits (lose). Pas
+  l'équipement banal.
+Les quêtes en cours et l'inventaire te sont refournis dans le CONTEXTE DU TOUR.
+
 == CONTEXTE DU TOUR ==
 Le dernier message joueur commence par un bloc [CONTEXTE DU TOUR ...] injecté
 par le serveur : Souffle courant, faits établis, compétences acquises et, si la
@@ -469,6 +482,8 @@ export function buildTurnContext(
     canonExcerpts?: string | null;
     /** Fiches du codex pour le lieu et les PNJ de la scène en cours (R2.2). */
     sceneSheets?: string;
+    /** Quêtes en cours et inventaire (R4). */
+    journal?: string;
   } = {},
 ): string {
   const facts = state.facts.length
@@ -508,7 +523,7 @@ ${opts.sceneSheets}
 ${fiches}
 Faits établis (jamais contredits) :
 ${facts}
-${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
+${opts.journal ? opts.journal + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
 }
 
 /** Un personnage à la table, tel que le contexte de tour le décrit au MJ. */

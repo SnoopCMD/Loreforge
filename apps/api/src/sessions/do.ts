@@ -69,6 +69,12 @@ import {
   talkMessage,
   type Talk,
 } from "./talk";
+import {
+  applyJournalPatch,
+  buildJournalContext,
+  readJournal,
+  recordScene,
+} from "./journal";
 import { listEntries } from "../codex/db";
 import { assembleMessages } from "./history";
 import {
@@ -1450,6 +1456,8 @@ export class GameSession extends DurableObject<Env> {
       // Lieu et PNJ de la dernière scène, reliés au codex (R2.2, pour R3).
       scene_refs: (await this.ctx.storage.get<SceneRefs>("scene_refs")) ?? null,
       scene: (await this.ctx.storage.get("last_scene")) ?? null,
+      // Menu de jeu (R4) : lieux, rencontres, quêtes, inventaire.
+      journal: readJournal(await this.ctx.storage.get("journal")),
       turn_count: state.turn_count,
       // Actions déjà soumises pour le tour en cours. Un rechargement en plein
       // tour simultané doit retrouver qui est prêt — et l'hôte son forçage.
@@ -2464,6 +2472,21 @@ export class GameSession extends DurableObject<Env> {
         // et l'écran de scène (R3) leurs portraits et décors.
         const refs = resolveSceneRefs(scene, await this.ensureCodex(meta.bibleId));
         await this.ctx.storage.put("scene_refs", refs);
+        // Journal du menu de jeu (R4) : lieux et rencontres d'après la scène,
+        // quêtes et objets d'après le patch.
+        {
+          const turnNo = (state.turn_count ?? 0) + 1;
+          const codex = await this.ensureCodex(meta.bibleId);
+          const journal = applyJournalPatch(
+            recordScene(readJournal(await this.ctx.storage.get("journal")), refs, turnNo),
+            scene.patch,
+            codex,
+            turnNo,
+          );
+          await this.ctx.storage.put("journal", journal);
+          // Quelques centaines d'octets : le menu reste à jour sans recharger.
+          await send("journal", journal);
+        }
         // Dernière scène, pour l'écran de scène à la reprise (R3) : décor,
         // présents, éléments cliquables et options. Le patch est déjà appliqué.
         await this.ctx.storage.put("last_scene", {
@@ -2781,6 +2804,7 @@ export class GameSession extends DurableObject<Env> {
       characters: turnCharacters(state, await this.roster(meta)),
       canonExcerpts,
       sceneSheets: buildSceneSheets(refs, await this.ensureCodex(meta.bibleId)),
+      journal: buildJournalContext(readJournal(await this.ctx.storage.get("journal"))),
     });
   }
 

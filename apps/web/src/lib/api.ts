@@ -331,6 +331,7 @@ export interface SessionState {
   turn_count: number;
   act_index: number;
   acts_closed: number;
+  journal?: Journal;
   log: Array<{
     role: "gm" | "player";
     text: string;
@@ -374,3 +375,39 @@ export const rollDice = (id: string) => request<RollResult>(`/sessions/${id}/rol
 
 export const finishSession = (id: string) =>
   request<{ summary_md: string }>(`/sessions/${id}/finish`, { method: "POST" });
+
+// ── Journal de partie (R4) ──
+
+export type QuestStatus = "active" | "done" | "failed";
+
+export interface Journal {
+  places: Array<{ name: string; id: string | null; first_turn: number; last_turn: number; visits: number }>;
+  people: Array<{ name: string; id: string | null; first_turn: number; last_turn: number }>;
+  quests: Array<{
+    name: string;
+    id: string | null;
+    status: QuestStatus;
+    objective: string;
+    steps: string[];
+    first_turn: number;
+    updated_turn: number;
+  }>;
+  items: Array<{ name: string; id: string | null; note: string; first_turn: number }>;
+}
+
+export const emptyJournal = (): Journal => ({ places: [], people: [], quests: [], items: [] });
+
+export interface ActRecord {
+  act_index: number;
+  title: string | null;
+  narrated_summary_md: string | null;
+  has_audio: boolean;
+  closed_at: number;
+}
+
+export const getActs = async (id: string) => (await request<{ acts: ActRecord[] }>(`/sessions/${id}/acts`)).acts;
+
+export const narrateAct = async (id: string, index: number) =>
+  (await request<{ act: ActRecord }>(`/sessions/${id}/acts/${index}/narrate`, { method: "POST" })).act;
+
+export const actAudioUrl = (id: string, index: number) => `/api/sessions/${id}/acts/${index}/audio`;

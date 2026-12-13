@@ -19,6 +19,14 @@ import {
   STANCES,
   type RollRequest,
 } from "./rules";
+import {
+  ITEM_CHANGES,
+  QUEST_STATUSES,
+  type ItemChange,
+  type ItemUpdate,
+  type QuestStatus,
+  type QuestUpdate,
+} from "./journal";
 
 export const SCENE_TOOL_NAME = "scene_update";
 
@@ -99,7 +107,17 @@ export const SCENE_TOOL: Anthropic.Tool = {
       patch: {
         type: "object",
         additionalProperties: false,
-        required: ["souffle", "skills", "facts", "inventions", "turn_mode", "turn_order", "scene_break"],
+        required: [
+          "souffle",
+          "skills",
+          "facts",
+          "quests",
+          "items",
+          "inventions",
+          "turn_mode",
+          "turn_order",
+          "scene_break",
+        ],
         properties: {
           souffle: {
             type: "array",
@@ -125,6 +143,35 @@ export const SCENE_TOOL: Anthropic.Tool = {
             },
           },
           facts: strList,
+          quests: {
+            type: "array",
+            description: "Quêtes qui changent CE tour : nouvelle, étape franchie, réussie, échouée. Vide sinon.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["name", "status", "objective", "step"],
+              properties: {
+                name: { type: "string", description: "Nom exact de la quête (codex, ou nom inventé stable)." },
+                status: { type: "string", enum: [...QUEST_STATUSES] },
+                objective: { type: "string", description: "Objectif courant, vide si la quête est close." },
+                step: { type: "string", description: "Étape tout juste franchie, vide sinon." },
+              },
+            },
+          },
+          items: {
+            type: "array",
+            description: "Objets notables gagnés ou perdus par le joueur CE tour. Vide sinon.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["name", "change", "note"],
+              properties: {
+                name: str,
+                change: { type: "string", enum: [...ITEM_CHANGES] },
+                note: { type: "string", description: "Ce qu'il a de particulier, en quelques mots ; vide sinon." },
+              },
+            },
+          },
           inventions: {
             type: "array",
             items: {
@@ -185,6 +232,8 @@ export interface Scene {
     souffle: Array<{ character: string | null; delta: number }>;
     skills: Array<{ character: string | null; name: string; tier: string; note: string }>;
     facts: string[];
+    quests: QuestUpdate[];
+    items: ItemUpdate[];
     inventions: Array<{ axis: string; content: string }>;
     turn_mode: { value: "simultaneous" | "sequential"; order: string[] } | null;
     scene_break: boolean;
@@ -273,6 +322,25 @@ export function normalizeScene(input: unknown): Scene {
           note: text(s.note),
         })),
       facts: list(patch.facts).map((f) => text(f, 300)).filter(Boolean),
+      quests: list(patch.quests)
+        .map((q) => (q ?? {}) as Record<string, unknown>)
+        .filter((q) => text(q.name, 120) && QUEST_STATUSES.includes(q.status as QuestStatus))
+        .slice(0, 6)
+        .map((q) => ({
+          name: text(q.name, 120),
+          status: q.status as QuestStatus,
+          objective: text(q.objective, 300),
+          step: text(q.step, 300),
+        })),
+      items: list(patch.items)
+        .map((i) => (i ?? {}) as Record<string, unknown>)
+        .filter((i) => text(i.name, 120) && ITEM_CHANGES.includes(i.change as ItemChange))
+        .slice(0, 8)
+        .map((i) => ({
+          name: text(i.name, 120),
+          change: i.change as ItemChange,
+          note: text(i.note, 200),
+        })),
       inventions: list(patch.inventions)
         .map((i) => (i ?? {}) as Record<string, unknown>)
         .filter((i) => text(i.content))

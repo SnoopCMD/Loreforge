@@ -3,6 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import Icon from "../ui/Icon.svelte";
   import Dice from "./Dice.svelte";
+  import GameMenu, { type MenuTab } from "./GameMenu.svelte";
   import type { FeedItem, Game } from "./game.svelte";
   import { BONUS_LABEL, DIFFICULTY_LABEL, poolSize, STANCE_LABEL, THRESHOLD } from "./rules";
   import { narrationHtml } from "./text";
@@ -86,10 +87,61 @@
     void game.act(text);
   }
 
-  // Raccourcis : 1-3 pour les options, Entrée sur le bouton de jet.
+  // ── Menu de jeu (R4) ──
+  let menuOpen = $state(false);
+  let menuTab = $state<MenuTab>("quests");
+  function openMenu(tab?: MenuTab) {
+    if (tab) menuTab = tab;
+    menuOpen = true;
+    toast = null;
+  }
+
+  // Une quête qui s'ouvre, avance ou se clôt, un objet gagné : un bandeau le
+  // signale, et mène à l'onglet. Rien au chargement, seulement en cours de jeu.
+  let toast = $state<{ text: string; tab: MenuTab } | null>(null);
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let seen: Map<string, string> | null = null;
+  $effect(() => {
+    const j = game.journal;
+    const now = new Map<string, string>([
+      ...j.quests.map((q) => [`q:${q.name}`, `${q.status}|${q.objective}`] as [string, string]),
+      ...j.items.map((i) => [`i:${i.name}`, ""] as [string, string]),
+    ]);
+    const before = seen;
+    seen = now;
+    if (!before) return;
+    for (const q of j.quests) {
+      const prev = before.get(`q:${q.name}`);
+      const cur = now.get(`q:${q.name}`);
+      if (prev === cur) continue;
+      const text = !prev
+        ? `Nouvelle quête : ${q.name}`
+        : q.status === "done"
+          ? `Quête accomplie : ${q.name}`
+          : q.status === "failed"
+            ? `Quête échouée : ${q.name}`
+            : `Quête mise à jour : ${q.name}`;
+      return showToast(text, "quests");
+    }
+    const gained = j.items.find((i) => !before.has(`i:${i.name}`));
+    if (gained) showToast(`Objet obtenu : ${gained.name}`, "inventory");
+  });
+  function showToast(text: string, tab: MenuTab) {
+    toast = { text, tab };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toast = null), 5000);
+  }
+
+  // Raccourcis : 1-3 pour les options, M pour le menu.
   function onkey(e: KeyboardEvent) {
+    if (menuOpen) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "m" || e.key === "M") {
+      e.preventDefault();
+      openMenu();
+      return;
+    }
     const n = Number(e.key);
     if (canAct && n >= 1 && n <= options.length) {
       e.preventDefault();
@@ -142,6 +194,30 @@
         <span class="souffle-label">Souffle</span>
       </div>
     </header>
+
+    <nav class="menu-dock" aria-label="Menu de jeu">
+      <button type="button" aria-label="Quêtes" title="Quêtes" onclick={() => openMenu("quests")}>
+        <Icon name="quest" size={18} />
+        {#if game.journal.quests.some((q) => q.status === "active")}<span class="dot"></span>{/if}
+      </button>
+      <button type="button" aria-label="Carte" title="Carte" onclick={() => openMenu("map")}><Icon name="map" size={18} /></button>
+      <button type="button" aria-label="Inventaire" title="Inventaire" onclick={() => openMenu("inventory")}>
+        <Icon name="gem" size={18} />
+      </button>
+      <button type="button" aria-label="Personnage" title="Personnage" onclick={() => openMenu("character")}>
+        <Icon name="user" size={18} />
+      </button>
+      <button type="button" aria-label="Chroniques" title="Chroniques" onclick={() => openMenu("chronicles")}>
+        <Icon name="feather" size={18} />
+      </button>
+    </nav>
+
+    {#if toast}
+      <button type="button" class="toast" in:fly={{ x: -20, duration: 300 }} out:fade onclick={() => openMenu(toast!.tab)}>
+        <Icon name={toast.tab === "quests" ? "quest" : "gem"} size={16} />
+        {toast.text}
+      </button>
+    {/if}
 
     {#if cast.length}
       <ul class="cast" aria-label="Présents">
@@ -294,6 +370,10 @@
   </section>
 </div>
 
+{#if menuOpen}
+  <GameMenu {game} bind:tab={menuTab} onclose={() => (menuOpen = false)} />
+{/if}
+
 <style>
   .stage {
     display: grid;
@@ -395,6 +475,63 @@
     opacity: 0.8;
   }
 
+  .menu-dock {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--lf-space-2);
+    align-self: flex-end;
+    margin: var(--lf-space-4) var(--lf-space-5) auto;
+  }
+  .menu-dock button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 2.6rem;
+    height: 2.6rem;
+    border: 1px solid var(--lf-border);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--lf-surface) 88%, transparent);
+    backdrop-filter: blur(4px);
+    color: var(--lf-text);
+    box-shadow: var(--lf-shadow-sm);
+    cursor: pointer;
+    transition: transform var(--lf-dur) var(--lf-ease);
+  }
+  .menu-dock button:hover {
+    transform: scale(1.08);
+    border-color: var(--lf-accent);
+  }
+  .dot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--lf-accent);
+  }
+  .toast {
+    position: absolute;
+    z-index: 3;
+    top: 42%;
+    left: var(--lf-space-5);
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-2);
+    max-width: calc(100% - 2 * var(--lf-space-5));
+    padding: 0.65rem 1.1rem;
+    border: 0;
+    border-left: 3px solid var(--lf-accent);
+    border-radius: var(--lf-radius-sm);
+    background: var(--lf-surface-raised);
+    color: var(--lf-text);
+    box-shadow: var(--lf-shadow-lg);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
   .souffle {
     display: flex;
     align-items: center;
@@ -878,6 +1015,17 @@
     }
     .card {
       display: none;
+    }
+    .menu-dock {
+      position: absolute;
+      right: var(--lf-space-4);
+      bottom: var(--lf-space-4);
+      flex-direction: row;
+      margin: 0;
+    }
+    .menu-dock button {
+      width: 2.3rem;
+      height: 2.3rem;
     }
     .panel {
       border-left: none;

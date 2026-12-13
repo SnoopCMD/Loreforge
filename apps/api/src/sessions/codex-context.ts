@@ -195,3 +195,8 @@ export function buildSceneSheets(refs: SceneRefs | null, entries: CodexEntry[]):
     .map(renderSheet);
   return sheets.join("\n\n");
 }
+
+/** Relie un nom isolé (quête, objet…) à sa fiche, parmi les types attendus. */
+export function resolveName(entries: CodexEntry[], name: string, kinds: CodexKind[]): EntityRef {
+  return resolve(buildLookup(entries), entries, name, kinds);
+}
