@@ -154,13 +154,16 @@ describe("buildSystemPrompt (SPEC §7)", () => {
     expect(prompt).toContain("Axes ≤ 4 (tone, geography)");
   });
 
-  it("contient la fiche et le contrat de balises", () => {
+  it("contient la fiche et le contrat scene_update (MJ v2)", () => {
     expect(prompt).toContain("Kael");
-    expect(prompt).toContain('<roll reason="ce qui est tenté"');
-    expect(prompt).toContain('difficulty="easy|normal|hard"');
-    expect(prompt).toContain('stance="advantage|neutral|disadvantage"');
-    expect(prompt).toContain('<invention axis="...">');
+    expect(prompt).toContain("== FIN DE TOUR : scene_update ==");
+    expect(prompt).toContain("demande le jet\ndans le champ roll de scene_update");
+    expect(prompt).toContain("patch.inventions");
     expect(prompt).toContain("Trame libre");
+    // Plus aucune balise d'état : seule <lore> reste, pour l'ancien front.
+    for (const tag of ["<roll", "<souffle", "<skill", "<fait", "<scene_break", "<turn_mode", "<invention"]) {
+      expect(prompt).not.toContain(tag);
+    }
   });
 
   it("porte le fil rouge de la session comme intention directrice", () => {
@@ -174,10 +177,10 @@ describe("buildSystemPrompt (SPEC §7)", () => {
   });
 
   it("annonce le système de compétences et la mémoire des faits", () => {
-    expect(prompt).toContain('<skill name="Nom de la compétence"');
+    expect(prompt).toContain("ajoute-la dans patch.skills");
     expect(prompt).toContain("découverte");
     expect(prompt).toContain("inné : l'usage n'appelle JAMAIS de jet");
-    expect(prompt).toContain('<fait texte="');
+    expect(prompt).toContain("ajoute-le dans patch.facts");
     expect(prompt).toContain("CONTEXTE DU TOUR");
   });
 

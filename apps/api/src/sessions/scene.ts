@@ -1,0 +1,331 @@
+// Protocole MJ v2 (refonte R2) : la narration reste du texte streamé, mais le
+// tour se termine par un appel d'outil `scene_update` au schéma strict. Ce qui
+// passait par des balises glissées dans la prose (jet, Souffle, compétences,
+// faits, régime de tour, rupture, inventions) et par un bloc d'options à puces
+// voyage désormais dans un objet typé.
+//
+// Logique pure, testable unitairement. Le DO convertit la scène en
+// GmTagEvent : toute la logique d'état existante (Souffle, compétences,
+// faits, jets) est réutilisée telle quelle, et l'ancien front — qui lit les
+// options dans la narration — reçoit un bloc de puces rendu depuis `choices`.
+
+import type Anthropic from "@anthropic-ai/sdk";
+import type { GmTagEvent } from "./tags";
+import {
+  DIFFICULTIES,
+  normalizeRollRequest,
+  ROLL_BONUS_SOURCES,
+  SKILL_TIERS,
+  STANCES,
+  type RollRequest,
+} from "./rules";
+
+export const SCENE_TOOL_NAME = "scene_update";
+
+export const HOTSPOT_KINDS = ["talk", "inspect", "travel", "use", "other"] as const;
+export type HotspotKind = (typeof HOTSPOT_KINDS)[number];
+
+const MAX_PRESENT = 12;
+const MAX_HOTSPOTS = 8;
+const MAX_OPTIONS = 4;
+const MAX_GROUPS = 8;
+const MAX_LABEL = 200;
+
+const str = { type: "string" } as const;
+const strList = { type: "array", items: str } as const;
+
+/**
+ * Définition de l'outil. Strict : l'API garantit un objet conforme au schéma,
+ * donc pas de champ manquant à deviner. Pas de `null` dans le schéma : les
+ * champs facultatifs sont des listes vides ou des chaînes vides, ce qui garde
+ * le schéma simple et le contrat lisible pour le modèle.
+ */
+export const SCENE_TOOL: Anthropic.Tool = {
+  name: SCENE_TOOL_NAME,
+  description:
+    "Clôt CHAQUE tour, après la narration : où est la scène, qui est là, ce que le joueur peut faire, et les changements d'état. Invisible pour le joueur.",
+  strict: true,
+  eager_input_streaming: true,
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["location", "present", "hotspots", "choices", "roll", "patch"],
+    properties: {
+      location: {
+        type: "string",
+        description: "Nom du lieu courant, tel qu'écrit dans le canon (ou nom inventé).",
+      },
+      present: { ...strList, description: "PNJ présents dans la scène, par leur nom." },
+      hotspots: {
+        type: "array",
+        description: "Éléments cliquables de la scène (PNJ, objets, sorties).",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["label", "kind", "target"],
+          properties: {
+            label: str,
+            kind: { type: "string", enum: [...HOTSPOT_KINDS] },
+            target: { type: "string", description: "Nom du PNJ, objet ou lieu visé ; vide sinon." },
+          },
+        },
+      },
+      choices: {
+        type: "array",
+        description:
+          "Options de fin de tour. Solo : un seul groupe, character vide. Table : un groupe par personnage pouvant agir.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["character", "options"],
+          properties: {
+            character: str,
+            options: { ...strList, description: "2 ou 3 options, première personne, présent." },
+          },
+        },
+      },
+      roll: {
+        type: "array",
+        description: "Jet demandé : zéro ou UN élément. Si présent, choices peut être vide.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["character", "reason", "difficulty", "stance", "bonuses", "skills"],
+          properties: {
+            character: str,
+            reason: str,
+            difficulty: { type: "string", enum: [...DIFFICULTIES] },
+            stance: { type: "string", enum: [...STANCES] },
+            bonuses: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["source", "why"],
+                properties: {
+                  source: { type: "string", enum: [...ROLL_BONUS_SOURCES] },
+                  why: str,
+                },
+              },
+            },
+            skills: strList,
+          },
+        },
+      },
+      patch: {
+        type: "object",
+        additionalProperties: false,
+        required: ["souffle", "skills", "facts", "inventions", "turn_mode", "turn_order", "scene_break"],
+        properties: {
+          souffle: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["character", "delta"],
+              properties: { character: str, delta: { type: "integer" } },
+            },
+          },
+          skills: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["character", "name", "tier", "note"],
+              properties: {
+                character: str,
+                name: str,
+                tier: { type: "string", enum: [...SKILL_TIERS] },
+                note: str,
+              },
+            },
+          },
+          facts: strList,
+          inventions: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["axis", "content"],
+              properties: { axis: str, content: str },
+            },
+          },
+          turn_mode: { type: "string", enum: ["unchanged", "simultaneous", "sequential"] },
+          turn_order: strList,
+          scene_break: { type: "boolean" },
+        },
+      },
+    },
+  },
+};
+
+export interface Hotspot {
+  label: string;
+  kind: HotspotKind;
+  target: string | null;
+}
+
+export interface ChoiceGroup {
+  /** null en solo : les options vont au seul joueur. */
+  character: string | null;
+  options: string[];
+}
+
+/** Scène normalisée : ce que le DO conserve et envoie au front. */
+export interface Scene {
+  location: string | null;
+  present: string[];
+  hotspots: Hotspot[];
+  choices: ChoiceGroup[];
+  roll: { character: string | null; request: RollRequest } | null;
+  patch: {
+    souffle: Array<{ character: string | null; delta: number }>;
+    skills: Array<{ character: string | null; name: string; tier: string; note: string }>;
+    facts: string[];
+    inventions: Array<{ axis: string; content: string }>;
+    turn_mode: { value: "simultaneous" | "sequential"; order: string[] } | null;
+    scene_break: boolean;
+  };
+}
+
+const text = (v: unknown, max = MAX_LABEL): string =>
+  typeof v === "string" ? v.trim().slice(0, max) : "";
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const nameOrNull = (v: unknown): string | null => text(v, 80) || null;
+
+/**
+ * Lit l'entrée de l'outil sans jamais lever : un champ manquant ou mal formé
+ * devient sa valeur neutre. Le schéma strict rend ce cas rare, mais l'entrée
+ * arrive en streaming et le serveur ne doit pas tomber sur un objet partiel.
+ */
+export function normalizeScene(input: unknown): Scene {
+  const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const patch = (raw.patch && typeof raw.patch === "object" ? raw.patch : {}) as Record<string, unknown>;
+
+  const hotspots: Hotspot[] = [];
+  for (const h of list(raw.hotspots)) {
+    const o = (h ?? {}) as Record<string, unknown>;
+    const label = text(o.label);
+    if (!label) continue;
+    const kind = HOTSPOT_KINDS.includes(o.kind as HotspotKind) ? (o.kind as HotspotKind) : "other";
+    hotspots.push({ label, kind, target: nameOrNull(o.target) });
+    if (hotspots.length >= MAX_HOTSPOTS) break;
+  }
+
+  const choices: ChoiceGroup[] = [];
+  for (const g of list(raw.choices)) {
+    const o = (g ?? {}) as Record<string, unknown>;
+    const options = list(o.options).map((x) => text(x)).filter(Boolean).slice(0, MAX_OPTIONS);
+    if (options.length === 0) continue;
+    choices.push({ character: nameOrNull(o.character), options });
+    if (choices.length >= MAX_GROUPS) break;
+  }
+
+  const rawRoll = list(raw.roll)[0] as Record<string, unknown> | undefined;
+  const roll = rawRoll
+    ? {
+        character: nameOrNull(rawRoll.character),
+        request: normalizeRollRequest({
+          reason: rawRoll.reason,
+          difficulty: rawRoll.difficulty,
+          stance: rawRoll.stance,
+          bonuses: rawRoll.bonuses,
+          skills: rawRoll.skills,
+        }),
+      }
+    : null;
+
+  const mode = patch.turn_mode;
+  const turn_mode =
+    mode === "simultaneous" || mode === "sequential"
+      ? {
+          value: mode as "simultaneous" | "sequential",
+          order: list(patch.turn_order).map((n) => text(n, 80)).filter(Boolean),
+        }
+      : null;
+
+  return {
+    location: nameOrNull(raw.location),
+    present: [...new Set(list(raw.present).map((p) => text(p, 80)).filter(Boolean))].slice(0, MAX_PRESENT),
+    hotspots,
+    choices,
+    roll,
+    patch: {
+      souffle: list(patch.souffle)
+        .map((s) => (s ?? {}) as Record<string, unknown>)
+        .filter((s) => Number.isInteger(s.delta) && s.delta !== 0)
+        .map((s) => ({ character: nameOrNull(s.character), delta: s.delta as number })),
+      skills: list(patch.skills)
+        .map((s) => (s ?? {}) as Record<string, unknown>)
+        .filter((s) => text(s.name))
+        .map((s) => ({
+          character: nameOrNull(s.character),
+          name: text(s.name, 80),
+          tier: text(s.tier, 40),
+          note: text(s.note),
+        })),
+      facts: list(patch.facts).map((f) => text(f, 300)).filter(Boolean),
+      inventions: list(patch.inventions)
+        .map((i) => (i ?? {}) as Record<string, unknown>)
+        .filter((i) => text(i.content))
+        .map((i) => ({ axis: text(i.axis, 40), content: text(i.content, 2000) })),
+      turn_mode,
+      scene_break: patch.scene_break === true,
+    },
+  };
+}
+
+/**
+ * La scène, traduite dans les événements que le DO sait déjà appliquer. Même
+ * ordre que lorsqu'ils arrivaient en balises : l'état d'abord, le jet en
+ * dernier (c'est lui qui suspend le tour).
+ */
+export function sceneEvents(scene: Scene): GmTagEvent[] {
+  const who = (c: string | null) => (c ? { character: c } : {});
+  const events: GmTagEvent[] = [];
+  for (const s of scene.patch.souffle) {
+    events.push({ type: "souffle_delta", delta: s.delta, ...who(s.character) });
+  }
+  for (const s of scene.patch.skills) {
+    events.push({
+      type: "skill_update",
+      name: s.name,
+      tier: s.tier,
+      ...(s.note ? { note: s.note } : {}),
+      ...who(s.character),
+    });
+  }
+  for (const f of scene.patch.facts) events.push({ type: "fact", text: f });
+  for (const i of scene.patch.inventions) {
+    events.push({ type: "invention", axis: i.axis, content: i.content });
+  }
+  if (scene.patch.turn_mode) {
+    events.push({ type: "turn_mode", ...scene.patch.turn_mode });
+  }
+  if (scene.patch.scene_break) events.push({ type: "scene_break" });
+  if (scene.roll) {
+    events.push({ type: "roll_request", request: scene.roll.request, ...who(scene.roll.character) });
+  }
+  return events;
+}
+
+/**
+ * Bloc d'options en texte, au format que l'ancien front sait lire (puces en
+ * fin de narration, un bloc « Nom : » par personnage à une table). Vide quand
+ * il n'y a rien à proposer — un jet suspendu, par exemple.
+ */
+export function renderChoices(choices: ChoiceGroup[]): string {
+  if (choices.length === 0) return "";
+  const named = choices.length > 1 || choices[0].character !== null;
+  return choices
+    .map((g) => {
+      const lines = g.options.map((o) => `- ${o}`).join("\n");
+      return named && g.character ? `${g.character} :\n${lines}` : lines;
+    })
+    .join("\n\n");
+}
+
+/** La scène propose-t-elle une suite au joueur (options ou jet) ? */
+export function sceneIsOpen(scene: Scene): boolean {
+  return scene.roll !== null || scene.choices.some((g) => g.options.length >= 2);
+}

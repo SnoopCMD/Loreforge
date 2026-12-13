@@ -54,6 +54,16 @@ import {
   type LoreFiche,
 } from "./lore";
 import { retrieveCanonExcerpts } from "../rag/store";
+import { assembleMessages } from "./history";
+import {
+  normalizeScene,
+  renderChoices,
+  SCENE_TOOL,
+  SCENE_TOOL_NAME,
+  sceneEvents,
+  sceneIsOpen,
+  type Scene,
+} from "./scene";
 import {
   actAudioKey,
   MAX_TTS_CHARS,
@@ -101,7 +111,8 @@ import {
 } from "./setup-relevance";
 
 export const NARRATION_MODEL = "claude-sonnet-5";
-const MAX_NARRATION_TOKENS = 2048;
+// La narration plus l'appel scene_update qui la clôt (~300-600 tokens).
+const MAX_NARRATION_TOKENS = 3072;
 const MAX_PLAYER_INPUT_CHARS = 4000;
 const MAX_ANSWERS = 10;
 /** Fil rouge de session : une intention, pas un synopsis. */
@@ -212,7 +223,16 @@ interface SessionMeta {
 
 interface StoredTurn {
   role: "user" | "assistant";
+  /** Ce que le joueur a vu (narration + options rendues en puces). */
   text: string;
+  /**
+   * Tour MJ v2 : l'appel scene_update qui a clos ce tour. L'historique le
+   * renvoie au modèle sous forme de vrai tool_use (suivi d'un tool_result),
+   * sinon il cesserait d'appeler l'outil en imitant les tours précédents.
+   */
+  scene?: { id: string; input: unknown };
+  /** Narration seule, sans les options ajoutées pour l'affichage. */
+  model_text?: string;
 }
 
 /**
@@ -1437,6 +1457,10 @@ export class GameSession extends DurableObject<Env> {
         model: NARRATION_MODEL,
         max_tokens: MAX_NARRATION_TOKENS,
         system,
+        // Même préfixe que la narration (l'historique contient des tool_use),
+        // mais ici on veut du texte, jamais une scène.
+        tools: [SCENE_TOOL],
+        tool_choice: { type: "none" },
         messages,
       });
       this.logUsage("résumé", meta.sessionId, response.usage);
@@ -1687,6 +1711,8 @@ export class GameSession extends DurableObject<Env> {
         model: NARRATION_MODEL,
         max_tokens: MAX_ACT_SUMMARY_TOKENS,
         system,
+        tools: [SCENE_TOOL],
+        tool_choice: { type: "none" },
         messages,
       });
       this.logUsage("clôture d'acte", meta.sessionId, response.usage);
@@ -2181,6 +2207,7 @@ export class GameSession extends DurableObject<Env> {
         model: NARRATION_MODEL,
         max_tokens: MAX_NARRATION_TOKENS,
         system,
+        tools: [SCENE_TOOL],
         messages,
         stream: true,
       });
@@ -2299,6 +2326,8 @@ export class GameSession extends DurableObject<Env> {
         }
       };
 
+      // L'appel scene_update arrive en fin de tour, en fragments JSON.
+      let sceneCall: { id: string; json: string } | null = null;
       for await (const event of stream) {
         if (
           event.type === "content_block_delta" &&
@@ -2306,6 +2335,18 @@ export class GameSession extends DurableObject<Env> {
         ) {
           raw += event.delta.text;
           await handle(parser.feed(event.delta.text));
+        } else if (
+          event.type === "content_block_start" &&
+          event.content_block.type === "tool_use" &&
+          event.content_block.name === SCENE_TOOL_NAME
+        ) {
+          sceneCall = { id: event.content_block.id, json: "" };
+        } else if (
+          event.type === "content_block_delta" &&
+          event.delta.type === "input_json_delta" &&
+          sceneCall
+        ) {
+          sceneCall.json += event.delta.partial_json;
         } else if (event.type === "message_start") {
           // Le coût du préfixe se lit ici, et nulle part ailleurs.
           this.logUsage("narration", meta.sessionId, event.message.usage);
@@ -2313,16 +2354,52 @@ export class GameSession extends DurableObject<Env> {
       }
       await handle(parser.flush());
 
+      // MJ v2 : la scène apporte l'état (mêmes événements que les balises,
+      // donc même logique d'application) et les options. Un JSON tronqué
+      // (max_tokens) ou absent laisse scene à null : le filet de relance
+      // ci-dessous prend le relais, comme avant le protocole.
+      let scene: Scene | null = null;
+      let sceneInput: unknown = null;
+      if (sceneCall) {
+        try {
+          sceneInput = JSON.parse(sceneCall.json || "{}");
+          scene = normalizeScene(sceneInput);
+        } catch (err) {
+          console.error(`[game-session] scene_update illisible ${meta.sessionId} :`, err);
+        }
+      }
+      // Ce que le joueur voit : la narration, puis les options en puces — le
+      // format que l'ancien front sait lire, jusqu'à l'écran de scène (R3).
+      let display = raw;
+      if (scene) {
+        await handle({ text: "", events: sceneEvents(scene) });
+        const options = renderChoices(scene.choices);
+        if (options) {
+          const joined = (raw.trim() ? "\n\n" : "") + options;
+          await send("narration", { text: joined });
+          display += joined;
+        }
+        await send("scene", scene);
+      }
+
       // Garde-fou de fin de tour (§7) : si le tour retombe fermé (ni question
       // ni options) ET qu'aucun jet n'est en attente, on relance le modèle
       // pour une vraie relance — filet best-effort, invisible pour le joueur.
-      if (!me.pending_roll && !turnEndsOpen(stripGmTags(raw))) {
+      if (
+        !me.pending_roll &&
+        !(scene && sceneIsOpen(scene)) &&
+        !turnEndsOpen(stripGmTags(display))
+      ) {
         try {
           const relance = await client.messages.create(
             {
               model: NARRATION_MODEL,
               max_tokens: MAX_RELANCE_TOKENS,
               system,
+              // L'historique peut contenir des tool_use : l'outil doit être
+              // déclaré, mais la relance attend du texte.
+              tools: [SCENE_TOOL],
+              tool_choice: { type: "none" },
               messages: [
                 ...messages,
                 { role: "assistant", content: raw },
@@ -2341,6 +2418,7 @@ export class GameSession extends DurableObject<Env> {
             const joined = "\n\n" + clean;
             await send("narration", { text: joined });
             raw += joined;
+            display += joined;
           }
         } catch (err) {
           console.error(`[game-session] relance ${meta.sessionId} :`, err);
@@ -2367,7 +2445,14 @@ export class GameSession extends DurableObject<Env> {
       if (becomePlaying) meta.status = "playing";
       await this.ctx.storage.put({
         [turnKey(stored)]: { role: "user", text: storedText } as StoredTurn,
-        [turnKey(stored + 1)]: { role: "assistant", text: raw } as StoredTurn,
+        [turnKey(stored + 1)]: (scene && sceneCall
+          ? {
+              role: "assistant",
+              text: display,
+              model_text: raw,
+              scene: { id: sceneCall.id, input: sceneInput },
+            }
+          : { role: "assistant", text: display }) satisfies StoredTurn,
         turn_count_stored: stored + 2,
         state: frais,
         inventions,
@@ -2814,57 +2899,12 @@ export class GameSession extends DurableObject<Env> {
   private async buildMessages(
     sentText: string,
   ): Promise<Anthropic.MessageParam[]> {
-    const turns = await this.listTurns(CONTEXT_MESSAGES);
-    const actsBlock = buildActsBlock(await this.closedActs());
-    const tail = { role: "user" as const, content: sentText };
-
-    // Aucun acte clos : forme historique inchangée (une session courte ne voit
-    // strictement aucune différence).
-    if (!actsBlock) {
-      return [
-        ...turns.map((t, i): Anthropic.MessageParam => ({
-          role: t.role,
-          content:
-            i === turns.length - 1 && t.text !== ""
-              ? [{ type: "text", text: t.text, cache_control: CACHE_CONTROL }]
-              : t.text,
-        })),
-        tail,
-      ];
-    }
-
-    const ancre: Anthropic.TextBlockParam = {
-      type: "text",
-      text: actsBlock,
-      cache_control: CACHE_CONTROL,
-    };
-
-    // Acte tout juste ouvert, aucun tour joué dedans : l'ancre voyage en tête
-    // du message du tour. Elle garde son propre bloc, donc son point de cache
-    // reste devant le contexte volatile (qui, lui, change à chaque tour).
-    if (turns.length === 0) {
-      return [{ role: "user", content: [ancre, { type: "text", text: sentText }] }];
-    }
-
-    return [
-      ...turns.map((t, i): Anthropic.MessageParam => {
-        const blocks: Anthropic.TextBlockParam[] = [];
-        if (i === 0) blocks.push(ancre);
-        if (t.text !== "") {
-          blocks.push(
-            i === turns.length - 1
-              ? { type: "text", text: t.text, cache_control: CACHE_CONTROL }
-              : { type: "text", text: t.text },
-          );
-        }
-        // Un tour vide en fin de fenêtre laisserait un contenu vide : on
-        // retombe alors sur la forme chaîne, comme avant les actes.
-        return blocks.length === 0
-          ? { role: t.role, content: t.text }
-          : { role: t.role, content: blocks };
-      }),
-      tail,
-    ];
+    return assembleMessages(
+      await this.listTurns(CONTEXT_MESSAGES),
+      buildActsBlock(await this.closedActs()),
+      sentText,
+      CACHE_CONTROL,
+    );
   }
 
   /**

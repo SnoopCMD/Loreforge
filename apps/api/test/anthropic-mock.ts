@@ -205,3 +205,67 @@ function sseResponse(deltas: string[]): Response {
     headers: { "content-type": "text/event-stream" },
   });
 }
+
+/**
+ * Prochaine réponse streamée façon MJ v2 : la narration en text_delta, puis
+ * l'appel scene_update en fragments input_json_delta (stop_reason tool_use).
+ */
+export function mockAnthropicScene(
+  deltas: string[],
+  scene: unknown,
+  opts: { id?: string; chunks?: number } = {},
+): void {
+  queue.push(() => sceneSseResponse(deltas, scene, opts.id ?? "toolu_test", opts.chunks ?? 3));
+}
+
+function sceneSseResponse(deltas: string[], scene: unknown, id: string, chunks: number): Response {
+  const ev = (type: string, data: unknown) =>
+    `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  const json = JSON.stringify(scene);
+  const size = Math.ceil(json.length / chunks);
+  const parts: string[] = [];
+  for (let i = 0; i < json.length; i += size) parts.push(json.slice(i, i + size));
+  const body =
+    ev("message_start", {
+      type: "message_start",
+      message: {
+        id: "msg_scene",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-5",
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 500, output_tokens: 1 },
+      },
+    }) +
+    ev("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }) +
+    deltas
+      .map((text) =>
+        ev("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }),
+      )
+      .join("") +
+    ev("content_block_stop", { type: "content_block_stop", index: 0 }) +
+    ev("content_block_start", {
+      type: "content_block_start",
+      index: 1,
+      content_block: { type: "tool_use", id, name: "scene_update", input: {} },
+    }) +
+    parts
+      .map((partial_json) =>
+        ev("content_block_delta", {
+          type: "content_block_delta",
+          index: 1,
+          delta: { type: "input_json_delta", partial_json },
+        }),
+      )
+      .join("") +
+    ev("content_block_stop", { type: "content_block_stop", index: 1 }) +
+    ev("message_delta", {
+      type: "message_delta",
+      delta: { stop_reason: "tool_use", stop_sequence: null },
+      usage: { output_tokens: 300 },
+    }) +
+    ev("message_stop", { type: "message_stop" });
+  return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}

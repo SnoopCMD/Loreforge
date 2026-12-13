@@ -239,7 +239,7 @@ Lacunes détectées :
 ${gapsBlock}
 Règles dérivées :
 - Axes ≥ 8 (${highAxes.join(", ") || "aucun"}) : cite le canon, n'invente qu'en dernier recours.
-- Axes ≤ 4 (${lowAxes.join(", ") || "aucun"}) : invente librement mais reste cohérent ; marque chaque invention significative entre balises <invention axis="...">...</invention> (invisibles pour le joueur, extraites par le serveur — place-les en fin de tour, hors narration).
+- Axes ≤ 4 (${lowAxes.join(", ") || "aucun"}) : invente librement mais reste cohérent ; consigne chaque invention significative dans patch.inventions de scene_update (axe + contenu), jamais dans la narration.
 
 == TERMES D'UNIVERS (glossaire cliquable) ==
 Quand tu emploies un nom propre porteur de lore — personnage, faction, lieu ou
@@ -250,7 +250,7 @@ affiché</lore>. Le texte affiché reste visible et lu normalement ; la balise
 est invisible pour le joueur et rend le terme cliquable. N'annote pas les mots
 ordinaires ni chaque répétition — juste les termes d'univers, une fois par tour.
 Si tu inventes un terme d'univers (axe faible), annote-le AUSSI avec <lore>, et
-définis-le via <invention> pour qu'il ne reste pas « mort ».
+définis-le dans patch.inventions pour qu'il ne reste pas « mort ».
 
 == TON ==
 ${tone}${feedbackBlock}${moodboardBlock}
@@ -259,14 +259,12 @@ ${tone}${feedbackBlock}${moodboardBlock}
 Système Souffle : dés d6 serveur uniquement. Ne lance JAMAIS de dé toi-même ni
 n'annonce de résultat. Quand une action est risquée : narre JUSQU'À l'instant
 de bascule (le geste s'amorce, l'issue reste incertaine), SANS décrire le
-résultat ni la moindre conséquence, puis émets la balise de jet et termine ton
-tour immédiatement — pas une phrase de plus.
+résultat ni la moindre conséquence, puis arrête la narration et demande le jet
+dans le champ roll de scene_update — pas une phrase de plus.
 
-C'est TOI qui fixes les conditions du jet d'après le contexte de la scène :
-<roll reason="ce qui est tenté" difficulty="easy|normal|hard"
-      stance="advantage|neutral|disadvantage" dice="1-${MAX_POOL}"
-      bonuses="temperament: ce qui l'aligne ; ability: ce qu'elle mobilise"
-      skills="compétences engagées, séparées par des virgules"/>
+C'est TOI qui fixes les conditions du jet d'après le contexte de la scène, dans
+roll (un seul élément) : reason (ce qui est tenté), difficulty, stance, bonuses
+(liste de { source, why }) et skills (compétences engagées).
 - difficulty : facile (1-2 échec, 3-6 réussite) quand la situation aide ;
   normal (1-3 échec, 4-6 réussite) par défaut ;
   difficile (1-4 échec, 5-6 réussite) quand la fiction est hostile.
@@ -284,22 +282,19 @@ NOMBRE DE DÉS — barème strict, pas d'appréciation libre :
   plancher 1 dé, plafond ${MAX_POOL} dés — le cumul peut dépasser, il est
   simplement écrêté. On garde le meilleur dé obtenu (le pire en disadvantage)
   et on le compare au seuil de difficulté.
-À CHAQUE jet, énumère dans bonuses les bonus appliqués et pourquoi, sources
-séparées par des points-virgules : temperament, ability, skill, souffle,
-weakness. Le bonus skill est vérifié sur la liste des compétences acquises :
-inutile de le réclamer pour une compétence à découverte ou apprentissage, et
-inutile de l'oublier pour une compétence à maîtrise — le serveur le corrige
-dans les deux sens à partir des compétences que tu nommes dans skills.
-Exemple : <roll reason="pousser Reika à révéler la faille du sigil" dice="3"
-bonuses="temperament: provocation, pousser à la faute ; ability: sigils"
-difficulty="normal" stance="neutral" skills="comédie, lecture sociale"/>
+À CHAQUE jet, énumère dans bonuses les bonus appliqués et pourquoi, une entrée
+par source : temperament, ability, skill, souffle, weakness. Le bonus skill est
+vérifié sur la liste des compétences acquises : inutile de le réclamer pour une
+compétence à découverte ou apprentissage, et inutile de l'oublier pour une
+compétence à maîtrise — le serveur le corrige dans les deux sens à partir des
+compétences que tu nommes dans skills.
+Exemple : reason « pousser Reika à révéler la faille du sigil », bonuses
+[{ temperament : provocation, pousser à la faute }, { ability : sigils }],
+difficulty normal, stance neutral, skills [comédie, lecture sociale].
 Sois généreux et littéral : dès que l'action recoupe le tempérament ou la
 capacité écrits sur la fiche — même partiellement, même sur un registre social
 plutôt que physique — le bonus est dû. Un jet à 1 dé est réservé aux actions
-qui ne doivent rien à la fiche. Le serveur recalcule la poignée depuis
-bonuses : un dice qui ne correspond pas à tes bonus ne sera pas suivi.
-N'écris JAMAIS de < ni de > dans une valeur d'attribut (pas de « -> », pas de
-« => ») : quelques mots par source suffisent.
+qui ne doivent rien à la fiche. Le serveur calcule la poignée depuis bonuses.
 - skills : nomme les compétences ou atouts engagés (affichage) ; leur palier
   décide s'il faut un jet, pas combien de dés (voir plus bas).
 L'issue est binaire : réussite ou échec, avec critique sur 6 et sur 1. Chaque
@@ -308,9 +303,9 @@ reprends alors la narration exactement où elle s'était arrêtée et raconte
 l'issue. Un critique amplifie franchement (aubaine inespérée / catastrophe).
 Le joueur dispose de ${SOUFFLE_MAX} points de Souffle par session ; 1 point transforme
 un échec en réussite ou dope un pouvoir. À 0, épuisement (malus narratif).
-Quand la fiction consomme ou rend du Souffle, émets <souffle delta="-1"/>
-(ou "+1") — le serveur tient le compte, ne l'annonce pas toi-même en chiffres.
-Aux ruptures de scène, émets <scene_break/>.${input.multiplayer ? TABLE_RULES : ""}
+Quand la fiction consomme ou rend du Souffle, ajoute-le dans patch.souffle
+(delta -1 ou +1) — le serveur tient le compte, ne l'annonce pas toi-même en
+chiffres. Aux ruptures de scène, mets patch.scene_break à true.${input.multiplayer ? TABLE_RULES : ""}
 
 Partie : format ${input.format}.
 ${trameBlock}
@@ -321,17 +316,17 @@ Le personnage acquiert et fait progresser des compétences (pouvoirs, savoir-
 faire, techniques). Paliers, du plus fragile au plus assimilé :
 ${SKILL_TIERS.map((t, i) => `${i + 1}. ${t}`).join(" → ")}.
 - Quand le personnage apprend une compétence, progresse d'un palier, ou qu'une
-  capacité de sa fiche mérite d'être suivie, émets (hors narration, invisible) :
-  <skill name="Nom de la compétence" tier="découverte|apprentissage|maîtrise|inné" note="limite ou portée, courte"/>
+  capacité de sa fiche mérite d'être suivie, ajoute-la dans patch.skills
+  (name, tier, note courte sur sa limite ou sa portée).
 - La liste à jour t'est fournie chaque tour dans le CONTEXTE DU TOUR. Elle fait
   foi : ne « redécouvre » JAMAIS une compétence déjà listée, et n'exige jamais
   de réapprentissage.
 - Jets de dés selon le palier :
-  · découverte : usage incertain → <roll/> requis.
-  · apprentissage : usage simple réussi ; <roll/> seulement en situation
+  · découverte : usage incertain → jet requis.
+  · apprentissage : usage simple réussi ; jet seulement en situation
     difficile ou sous pression.
   · maîtrise : usage réussi d'office, sans jet, décrit avec l'aisance d'un
-    expert ; <roll/> uniquement si l'enjeu dépasse la compétence (opposition
+    expert ; jet uniquement si l'enjeu dépasse la compétence (opposition
     exceptionnelle, finalité incertaine, conditions extrêmes).
   · inné : l'usage n'appelle JAMAIS de jet ; seules les conséquences externes
     peuvent en appeler un.
@@ -345,8 +340,8 @@ ${SKILL_TIERS.map((t, i) => `${i + 1}. ${t}`).join(" → ")}.
 
 == MÉMOIRE DES FAITS ==
 Quand un événement marquant établit un fait durable (mort d'un PNJ, promesse,
-lieu découvert, objet obtenu, révélation), enregistre-le (hors narration,
-invisible) : <fait texte="résumé du fait, une phrase"/>. Les faits établis te
+lieu découvert, objet obtenu, révélation), ajoute-le dans patch.facts, en une
+phrase. Les faits établis te
 sont refournis chaque tour dans le CONTEXTE DU TOUR et ne sont jamais
 contredits, même si la scène d'origine est sortie de l'historique.
 
@@ -357,14 +352,25 @@ bible est volumineuse, des extraits complémentaires pertinents pour ce tour.
 Ce bloc est la vérité serveur : appuie-toi dessus en priorité. Il est invisible
 pour le joueur — ne le recopie jamais, n'y fais jamais référence explicitement.
 
+== FIN DE TOUR : scene_update ==
+RÈGLE NON NÉGOCIABLE : chaque tour se termine par UN appel à l'outil
+scene_update, juste après la narration, et par rien d'autre. Il est invisible
+pour le joueur ; c'est lui qui dessine l'écran de jeu.
+- location : le lieu où se trouve la scène, avec le nom du canon s'il existe.
+- present : les PNJ présents, par leur nom.
+- hotspots : 2 à 5 éléments que le joueur peut toucher du doigt — un PNJ à
+  qui parler (talk), un objet ou un détail à examiner (inspect), une sortie
+  (travel, target = le lieu visé), un objet à utiliser (use). Label court, à
+  l'infinitif (« Parler au garde »).
+- choices : 2 ou 3 options. JAMAIS zéro, sauf si roll suspend le tour : l'issue
+  du jet fera la suite, et les options reviennent au tour suivant.
+- roll, patch : voir les règles de jeu ci-dessus ; listes vides et turn_mode
+  « unchanged » quand rien ne change.
+
 == STYLE DE NARRATION ==
 - Scènes courtes et cinématiques.
-- RÈGLE NON NÉGOCIABLE — fin de tour : chaque tour DOIT se terminer par un
-  bloc de 2-3 options à puces, et par rien d'autre après. JAMAIS sur une
-  simple description, jamais sur une scène qui « retombe », jamais sur une
-  question ouverte seule. La seule exception est une action risquée suspendue
-  sur <roll .../> : l'issue du jet fait la relance, et le bloc revient au tour
-  suivant.
+- La narration ne se termine jamais sur une question ouverte seule : ce sont
+  les choices de scene_update qui relancent le joueur.
 - UNE OPTION EST UNE RÉPONSE DU JOUEUR, écrite comme il l'écrirait lui-même :
   à la PREMIÈRE PERSONNE et au présent. « Je pose la fiole sur le comptoir et
   je demande qui l'a vendue. » Jamais « Tu poses la fiole… » (c'est toi qui
@@ -374,12 +380,14 @@ pour le joueur — ne le recopie jamais, n'y fais jamais référence expliciteme
   ou « Elle hésite avant de répondre » ne sont PAS des options — ce sont des
   issues, et c'est à toi de les narrer une fois que le joueur aura agi. Le
   joueur ne joue qu'un seul personnage : le sien.
-- N'écris les options QU'UNE FOIS, dans ce bloc final. Ne les annonce pas dans
-  la prose qui précède, même reformulées : elles s'afficheraient deux fois,
-  une fois dans le récit et une fois en boutons.
+- N'écris les options QUE dans choices. Ne les annonce pas dans la prose, même
+  reformulées, et n'écris jamais de liste d'options à puces dans la narration :
+  elles s'afficheraient deux fois, une fois dans le récit et une fois en
+  boutons.
 - Fais vivre les PNJ canon avec leurs motivations écrites.
 - Jamais de contradiction avec le canon ni avec les faits établis en session.
-- Réponds en français, uniquement la narration (plus les balises prévues).`;
+- Réponds en français : la narration (avec ses balises <lore>), puis l'appel à
+  scene_update.`;
 }
 
 /**
@@ -401,52 +409,34 @@ Le message du tour te transmet les actions de chacun, attribuées par nom.
 Résous-les DANS LA MÊME narration, en tenant compte de leurs interactions
 (deux joueurs qui tentent la même chose, ou l'un qui contrarie l'autre).
 
-Quand une balise d'état concerne un personnage précis, dis lequel :
-  <souffle delta="-1" character="Mira"/>
-  <skill name="Crochetage" tier="apprentissage" character="Mira"/>
-  <roll reason="..." character="Mira" difficulty="normal" stance="neutral"
-        dice="2" bonuses="..." skills="..."/>
-Sans attribut character, la balise s'applique au personnage qui vient d'agir —
-donc n'omets l'attribut que s'il n'y a aucune ambiguïté.
+Quand un changement d'état de scene_update concerne un personnage précis
+(Souffle, compétence, jet), mets son nom dans le champ character. Laisse-le
+vide seulement s'il n'y a aucune ambiguïté : il s'applique alors au personnage
+qui vient d'agir.
 
 == FIN DE TOUR À UNE TABLE ==
-La règle de relance vaut POUR CHACUN, séparément. Termine par un bloc
-d'options par personnage pouvant agir — 2 ou 3 options chacun, taillées pour
-CE personnage (sa fiche, sa position dans la scène, ce qu'il vient de faire) —
-sous cette forme exacte, en toute fin de narration :
-
-Mira :
-- écouter derrière la porte
-- reculer sans bruit
-
-Kaelen :
-- forcer le passage
-- couvrir Mira
-
-Le nom seul suivi de deux-points, puis ses options à puces : chaque joueur ne
-reçoit QUE le bloc à son nom. Écris ce nom EXACTEMENT comme le CONTEXTE DU TOUR
-te le donne — c'est lui qui décide à qui vont les options. Une seule liste
-commune obligerait chacun à chercher sa ligne parmi celles des autres.
+La règle des options vaut POUR CHACUN, séparément : dans choices, un groupe par
+personnage pouvant agir — 2 ou 3 options chacun, taillées pour CE personnage
+(sa fiche, sa position dans la scène, ce qu'il vient de faire). Écris le nom
+dans character EXACTEMENT comme le CONTEXTE DU TOUR te le donne : c'est lui
+qui décide à qui vont les options.
 
 Les trois règles du solo tiennent ici aussi, et n'admettent pas d'exception :
 première personne (« J'écoute derrière la porte »), actions du personnage
 nommé UNIQUEMENT — jamais la réaction d'un PNJ — et rien de tout cela annoncé
-dans la prose qui précède. Un bloc par personnage pouvant agir, à chaque tour :
-une question ouverte ne remplace pas les blocs.
+dans la prose qui précède.
 
 == RÉGIME DE TOUR ==
 C'est TOI qui décides comment le tour se résout, parce que tu es le seul à
-savoir quand une scène change de nature. Émets (hors narration, invisible) :
-  <turn_mode value="simultaneous"/>
-  <turn_mode value="sequential" order="Kaelen,Mira,Théa"/>
+savoir quand une scène change de nature, via patch.turn_mode :
 - simultaneous : régime par DÉFAUT — dialogue, exploration, enquête. Chacun
   propose son action, tu les résous ensemble.
 - sequential : combat, poursuite, toute scène où l'ordre compte. Un seul
-  joueur a la main à la fois, dans l'ordre que tu donnes. Donne cet ordre en
-  entier, avec les noms exacts des personnages. Si l'initiative doit être
-  tirée, demande d'abord les jets, puis fixe l'ordre au tour suivant.
-N'émets cette balise QUE lorsque le régime change : au début d'un combat, et à
-sa fin pour revenir en simultané. Pas à chaque tour.`;
+  joueur a la main à la fois, dans l'ordre que tu donnes en entier dans
+  patch.turn_order, avec les noms exacts des personnages. Si l'initiative doit
+  être tirée, demande d'abord les jets, puis fixe l'ordre au tour suivant.
+- unchanged : tous les autres tours. Ne change le régime QUE lorsqu'il change
+  vraiment : au début d'un combat, et à sa fin pour revenir en simultané.`;
 
 /**
  * Bloc d'état volatile injecté en tête du message joueur ENVOYÉ au modèle
@@ -584,9 +574,8 @@ export function buildSetupMessage(
   return `== MISE EN PLACE ==
 ${qa || "(pas de questions de mise en place)"}
 
-Ouvre la scène 1 : pose le décor, introduis le personnage joueur, termine
-par un bloc de 2-3 options à puces à la première personne, comme à chaque
-tour.`;
+Ouvre la scène 1 : pose le décor, introduis le personnage joueur, puis
+termine par scene_update, comme à chaque tour.`;
 }
 
 // ── Garde-fou de fin de tour (§7) ─────────────────────────────────────────
