@@ -301,7 +301,11 @@ export interface SceneView {
   hotspots: Hotspot[];
   choices: ChoiceGroup[];
   refs: { location: EntityRef | null; present: EntityRef[] } | null;
+  /** Interlocuteurs d'une conversation en cours, à rouvrir à la reprise. */
+  talk?: string[] | null;
 }
+
+export type TalkPhase = "open" | "say" | "close";
 
 export interface SkillEntry {
   name: string;
@@ -327,7 +331,12 @@ export interface SessionState {
   turn_count: number;
   act_index: number;
   acts_closed: number;
-  log: Array<{ role: "gm" | "player"; text: string; narration?: string }>;
+  log: Array<{
+    role: "gm" | "player";
+    text: string;
+    narration?: string;
+    talk?: { with: string[]; phase: TalkPhase };
+  }>;
   summary_md?: string | null;
 }
 

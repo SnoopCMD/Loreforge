@@ -62,6 +62,13 @@ import {
   type CodexEntry,
   type SceneRefs,
 } from "./codex-context";
+import {
+  parseTalk,
+  talkDisplayText,
+  talkInstruction,
+  talkMessage,
+  type Talk,
+} from "./talk";
 import { listEntries } from "../codex/db";
 import { assembleMessages } from "./history";
 import {
@@ -266,6 +273,8 @@ interface StoredTurn {
   scene?: { id: string; input: unknown };
   /** Narration seule, sans les options ajoutées pour l'affichage. */
   model_text?: string;
+  /** Tour adressé à des PNJ (conversation) : joueur et MJ portent l'étiquette. */
+  talk?: Talk;
 }
 
 /**
@@ -875,6 +884,10 @@ export class GameSession extends DurableObject<Env> {
     if (typeof input !== "string" || input.length > MAX_PLAYER_INPUT_CHARS) {
       return json({ error: "invalid_player_input" }, 400);
     }
+    // Conversation avec des PNJ : solo seulement pour l'instant (R3).
+    const parsedTalk = parseTalk((body as { talk?: unknown }).talk);
+    if (parsedTalk === "invalid") return json({ error: "invalid_talk" }, 400);
+    const talk = (meta.mode ?? "solo") === "table" ? null : parsedTalk;
 
     const sansFiche = this.seated(meta, actor);
     if (sansFiche) return sansFiche;
@@ -892,7 +905,8 @@ export class GameSession extends DurableObject<Env> {
 
     // Une saisie vide n'est valide que pour le tour de continuation post-jet,
     // où le MJ reprend la narration là où il l'avait suspendue.
-    if (input.trim() === "" && !me.last_roll) {
+    // Aborder ou quitter une conversation n'a pas besoin de texte non plus.
+    if (input.trim() === "" && !me.last_roll && (!talk || talk.phase === "say")) {
       return json({ error: "invalid_player_input" }, 400);
     }
 
@@ -904,8 +918,13 @@ export class GameSession extends DurableObject<Env> {
     // qu'on régresserait sans le voir.
     if ((meta.mode ?? "solo") !== "table") {
       return this.resolveNow(meta, state, [
-        { userId: actor.userId ?? "", characterId: actor.characterId, text: input, at: 0 },
-      ], actor);
+        {
+          userId: actor.userId ?? "",
+          characterId: actor.characterId,
+          text: talk ? talkMessage(talk, input) : input,
+          at: 0,
+        },
+      ], actor, talk);
     }
 
     const mode = await this.turnMode();
@@ -1168,6 +1187,7 @@ export class GameSession extends DurableObject<Env> {
     state: GameState,
     actions: PendingAction[],
     actor: Actor,
+    talk: Talk | null = null,
   ): Promise<Response> {
     const roster = await this.roster(meta);
     const nomDe = (characterId: string | null): string | null =>
@@ -1204,10 +1224,19 @@ export class GameSession extends DurableObject<Env> {
     return this.generate(
       meta,
       state,
-      { stored, sent: await this.withTurnContext(meta, state, stored) },
+      {
+        stored,
+        sent: await this.withTurnContext(
+          meta,
+          state,
+          stored,
+          talk ? talkInstruction(talk) : undefined,
+        ),
+      },
       consumed[0] ?? null,
       {
         actor,
+        talk,
         actingCharacters: actions.map((a) => ({
           key: stateKey(a.characterId ?? meta.characterId),
           name: nomDe(a.characterId),
@@ -1445,7 +1474,11 @@ export class GameSession extends DurableObject<Env> {
             ? stripGmTags(t.text).trim()
             : t.text.startsWith("== MISE EN PLACE ==")
               ? "" // consigne interne de la scène 1, pas une action du joueur
-              : t.text.replace(/^\[Jet [^\]]*\]\s*/, ""),
+              : t.talk
+                ? talkDisplayText(t.talk, t.text.replace(/^\[Jet [^\]]*\]\s*/, ""))
+                : t.text.replace(/^\[Jet [^\]]*\]\s*/, ""),
+        // Conversation : l'écran de scène range ces tours à part (R3).
+        ...(t.talk ? { talk: t.talk } : {}),
         // Le récit seul, sans les options en puces ajoutées pour l'ancien
         // front : l'écran de scène les affiche en boutons (R3).
         ...(t.role === "assistant" && t.model_text !== undefined
@@ -2139,6 +2172,7 @@ export class GameSession extends DurableObject<Env> {
       actor?: Actor;
       /** Personnages ayant agi ce tour : les balises d'état s'y rapportent. */
       actingCharacters?: Array<{ key: string; name: string | null }>;
+      talk?: Talk | null;
     } = {},
   ): Promise<Response> {
     if (!this.env.ANTHROPIC_API_KEY) {
@@ -2160,6 +2194,7 @@ export class GameSession extends DurableObject<Env> {
       Boolean(opts.becomePlaying),
       opts.actor ?? { userId: null, characterId: null },
       opts.actingCharacters ?? [],
+      opts.talk ?? null,
     );
 
     return new Response(readable, {
@@ -2182,6 +2217,7 @@ export class GameSession extends DurableObject<Env> {
     becomePlaying: boolean,
     actor: Actor,
     actingCharacters: Array<{ key: string; name: string | null }>,
+    talk: Talk | null = null,
   ): Promise<void> {
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
@@ -2410,6 +2446,8 @@ export class GameSession extends DurableObject<Env> {
           );
         }
         if (sceneInput) scene = normalizeScene(sceneInput);
+        // En conversation, les répliques suffisent : pas d'éléments de décor.
+        if (scene && talk && talk.phase !== "close") scene = { ...scene, hotspots: [] };
       }
       // Ce que le joueur voit : la narration, puis les options en puces — le
       // format que l'ancien front sait lire, jusqu'à l'écran de scène (R3).
@@ -2434,6 +2472,8 @@ export class GameSession extends DurableObject<Env> {
           hotspots: scene.hotspots,
           choices: scene.choices,
           refs,
+          // Conversation en cours, pour la rouvrir à la reprise.
+          talk: talk && talk.phase !== "close" ? talk.with : null,
         });
         console.log(`[game-session] scène reliée ${meta.sessionId} :`, {
           lieu: refs.location ? Boolean(refs.location.id) : null,
@@ -2513,15 +2553,22 @@ export class GameSession extends DurableObject<Env> {
 
       if (becomePlaying) meta.status = "playing";
       await this.ctx.storage.put({
-        [turnKey(stored)]: { role: "user", text: storedText } as StoredTurn,
-        [turnKey(stored + 1)]: (scene && sceneCall
-          ? {
-              role: "assistant",
-              text: display,
-              model_text: raw,
-              scene: { id: sceneCall.id, input: sceneInput },
-            }
-          : { role: "assistant", text: display }) satisfies StoredTurn,
+        [turnKey(stored)]: {
+          role: "user",
+          text: storedText,
+          ...(talk ? { talk } : {}),
+        } as StoredTurn,
+        [turnKey(stored + 1)]: {
+          ...(scene && sceneCall
+            ? {
+                role: "assistant" as const,
+                text: display,
+                model_text: raw,
+                scene: { id: sceneCall.id, input: sceneInput },
+              }
+            : { role: "assistant" as const, text: display }),
+          ...(talk ? { talk } : {}),
+        } satisfies StoredTurn,
         turn_count_stored: stored + 2,
         state: frais,
         inventions,
@@ -2948,6 +2995,8 @@ export class GameSession extends DurableObject<Env> {
     meta: SessionMeta,
     state: GameState,
     storedText: string,
+    /** Consigne propre à ce tour (conversation…), volatile comme le contexte. */
+    extra?: string,
   ): Promise<string> {
     const canon = await this.ensureCanon(meta.bibleId);
     // RAG (M6) : bible volumineuse → top-6 d'extraits re-rankés pour ce
@@ -2968,7 +3017,10 @@ export class GameSession extends DurableObject<Env> {
       (p) => this.ctx.waitUntil(p),
     );
     return (
-      (await this.turnContext(meta, state, canonExcerpts)) + "\n\n" + storedText
+      (await this.turnContext(meta, state, canonExcerpts)) +
+      "\n\n" +
+      (extra ? extra + "\n\n" : "") +
+      storedText
     );
   }
 

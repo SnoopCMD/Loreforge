@@ -3,7 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import Icon from "../ui/Icon.svelte";
   import Dice from "./Dice.svelte";
-  import type { Game } from "./game.svelte";
+  import type { FeedItem, Game } from "./game.svelte";
   import { BONUS_LABEL, DIFFICULTY_LABEL, poolSize, STANCE_LABEL, THRESHOLD } from "./rules";
   import { narrationHtml } from "./text";
 
@@ -15,15 +15,52 @@
   const scene = $derived(game.scene);
   const locationEntry = $derived(game.entry(scene?.refs?.location?.id));
   const backdrop = $derived(locationEntry?.image_url ?? null);
-  // Un PNJ à qui parler se touche sur son portrait (hotspot « talk ») : pas
-  // une option de plus dans la liste.
+  // On parle à un présent en touchant son portrait : la conversation s'ouvre
+  // dans le panneau. En conversation, toucher un autre présent l'y fait entrer.
   const cast = $derived(
     (scene?.refs?.present ?? scene?.present.map((name) => ({ name, id: null, kind: null })) ?? []).map((ref) => ({
       ...ref,
       entry: game.entry(ref.id),
-      talk: scene?.hotspots.find((h) => h.kind === "talk" && h.target?.trim().toLowerCase() === ref.name.trim().toLowerCase()) ?? null,
+      speaking: game.talk?.includes(ref.name) ?? false,
     })),
   );
+  const talkWith = $derived(game.talk ? listNames(game.talk) : "");
+
+  function listNames(names: string[]): string {
+    return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} et ${names.at(-1)}`;
+  }
+
+  function touch(name: string) {
+    if (!canAct) return;
+    if (!game.talk) void game.openTalk([name]);
+    else game.joinTalk(name);
+  }
+
+  // Le récit, découpé : les tours d'une conversation forment un bloc. Les
+  // conversations passées se replient ; celle en cours occupe le panneau.
+  type Block =
+    | { kind: "item"; item: FeedItem; index: number }
+    | { kind: "talk"; with: string[]; items: Array<{ item: FeedItem; index: number }> };
+  const blocks = $derived.by(() => {
+    const out: Block[] = [];
+    game.feed.forEach((item, index) => {
+      const last = out.at(-1);
+      if (!item.talk?.length) out.push({ kind: "item", item, index });
+      else if (last?.kind === "talk") {
+        for (const n of item.talk) if (!last.with.includes(n)) last.with.push(n);
+        last.items.push({ item, index });
+      } else out.push({ kind: "talk", with: [...item.talk], items: [{ item, index }] });
+    });
+    return out;
+  });
+  // En conversation : seul l'échange en cours s'affiche (il peut être encore
+  // vide, le temps que le MJ joue l'approche).
+  const current = $derived.by(() => {
+    if (!game.talk) return null;
+    const last = blocks.at(-1);
+    return last?.kind === "talk" ? last.items : [];
+  });
+  const visible = $derived(game.talk ? [] : blocks);
   const options = $derived(scene?.choices.flatMap((g) => g.options) ?? []);
   const roll = $derived(game.pendingRoll);
   const canAct = $derived(!game.busy && !roll && !game.rolling);
@@ -114,24 +151,31 @@
               type="button"
               class="portrait"
               class:known={person.entry}
-              class:talk={person.talk && canAct}
-              disabled={!person.talk || !canAct}
-              aria-label={person.talk ? person.talk.label : person.name}
-              onclick={() => person.talk && game.act(person.talk.label)}
+              class:speaking={person.speaking}
+              class:talk={canAct && !person.speaking}
+              disabled={!canAct || person.speaking}
+              aria-label={person.speaking
+                ? `En conversation avec ${person.name}`
+                : game.talk
+                  ? `Inviter ${person.name} dans la conversation`
+                  : `Parler à ${person.name}`}
+              onclick={() => touch(person.name)}
             >
               {#if person.entry?.image_url}
                 <img src={person.entry.image_url} alt="" />
               {:else}
                 <span class="monogram">{initials(person.name)}</span>
               {/if}
-              {#if person.talk && canAct}<span class="speak"><Icon name="user" size={13} /></span>{/if}
+              {#if canAct && !person.speaking}
+                <span class="speak"><Icon name={game.talk ? "plus" : "talk"} size={13} /></span>
+              {/if}
             </button>
             <span class="name">{person.name}</span>
-            {#if person.entry?.summary}
+            {#if person.entry?.summary || (canAct && !person.speaking)}
               <span class="card" role="tooltip">
-              {person.entry.summary}
-              {#if person.talk && canAct}<em>{person.talk.label}</em>{/if}
-            </span>
+                {#if person.entry?.summary}<span class="summary">{person.entry.summary}</span>{/if}
+                {#if canAct && !person.speaking}<em>{game.talk ? "L'inviter dans la conversation" : "Lui parler"}</em>{/if}
+              </span>
             {/if}
           </li>
         {/each}
@@ -140,14 +184,34 @@
   </section>
 
   <section class="panel">
-    <div class="story" bind:this={story} {onscroll} aria-live="polite">
-      {#each game.feed as item, i (i)}
+    {#if game.talk}
+      <header class="talk-head" in:fly={{ y: -8, duration: 260 }}>
+        <Icon name="talk" size={16} />
+        <p>Conversation avec <strong>{talkWith}</strong></p>
+        <button type="button" disabled={!canAct} onclick={() => game.closeTalk()}>Quitter la conversation</button>
+      </header>
+    {/if}
+    <div class="story" class:dialogue={game.talk} bind:this={story} {onscroll} aria-live="polite">
+      {#snippet feedItem(item: FeedItem, i: number)}
         {#if item.kind === "gm"}
           <div class="gm" class:recent={i >= game.feed.length - 2}>{@html narrationHtml(item.text)}</div>
         {:else if item.kind === "player"}
           <p class="player">{item.text}</p>
         {:else}
           <div class="past-roll"><Dice roll={item.roll} compact /></div>
+        {/if}
+      {/snippet}
+      {#if current}
+        {#each current as { item, index } (index)}{@render feedItem(item, index)}{/each}
+      {/if}
+      {#each visible as block, b (b)}
+        {#if block.kind === "item"}
+          {@render feedItem(block.item, block.index)}
+        {:else}
+          <details class="past-talk">
+            <summary><Icon name="talk" size={14} /> Conversation avec {listNames(block.with)}</summary>
+            {#each block.items as { item, index } (index)}{@render feedItem(item, index)}{/each}
+          </details>
         {/if}
       {/each}
       {#if game.live}
@@ -201,8 +265,12 @@
           <input
             bind:value={draft}
             maxlength="4000"
-            placeholder={options.length ? "Autre action…" : "Que faites-vous ?"}
-            aria-label="Votre action"
+            placeholder={game.talk
+              ? `Que dites-vous à ${talkWith} ?`
+              : options.length
+                ? "Autre action…"
+                : "Que faites-vous ?"}
+            aria-label={game.talk ? "Votre réplique" : "Votre action"}
             disabled={game.busy}
           />
           <button type="submit" disabled={!canAct || !draft.trim()} aria-label="Envoyer">
@@ -397,9 +465,71 @@
       transform var(--lf-dur) var(--lf-ease),
       box-shadow var(--lf-dur) var(--lf-ease);
   }
+  .portrait.speaking {
+    border-color: var(--lf-accent);
+    box-shadow: 0 0 0 4px var(--lf-accent-soft), 0 0 24px var(--lf-accent-soft);
+  }
   .portrait.talk:hover {
     transform: translateY(-3px);
     box-shadow: 0 0 0 3px var(--lf-accent-soft), var(--lf-shadow-lg);
+  }
+  .talk-head {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-2);
+    padding: var(--lf-space-3) var(--lf-space-5);
+    border-bottom: 1px solid var(--lf-border);
+    background: var(--lf-surface);
+    color: var(--lf-accent);
+  }
+  .talk-head p {
+    flex: 1;
+    margin: 0;
+    color: var(--lf-text-dim);
+    font-size: var(--lf-text-sm);
+  }
+  .talk-head strong {
+    color: var(--lf-text);
+  }
+  .talk-head button {
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-pill, 999px);
+    background: transparent;
+    color: var(--lf-text);
+    padding: 0.35rem 0.8rem;
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    cursor: pointer;
+  }
+  .talk-head button:hover:not(:disabled) {
+    border-color: var(--lf-accent);
+    color: var(--lf-accent);
+  }
+  .story.dialogue .player {
+    align-self: flex-end;
+    max-width: 80%;
+    margin-left: auto;
+    border: 0;
+    border-radius: 14px 14px 4px 14px;
+    background: var(--lf-accent-soft);
+    padding: 0.55rem 0.9rem;
+    font-style: normal;
+  }
+  .past-talk {
+    margin: var(--lf-space-3) 0;
+    border-left: 2px solid var(--lf-border);
+    padding-left: var(--lf-space-3);
+  }
+  .past-talk summary {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-2);
+    color: var(--lf-text-dim);
+    font-size: var(--lf-text-sm);
+    cursor: pointer;
+  }
+  .past-talk[open] summary {
+    margin-bottom: var(--lf-space-2);
   }
   .speak {
     position: absolute;
@@ -415,7 +545,11 @@
   }
   .card em {
     display: block;
+  }
+  .card .summary + em {
     margin-top: var(--lf-space-2);
+  }
+  .card em {
     color: var(--lf-accent);
     font-style: normal;
     font-weight: 600;
@@ -444,7 +578,7 @@
   .card {
     position: absolute;
     bottom: calc(100% + 8px);
-    left: 50%;
+    left: 0;
     z-index: 2;
     width: 16rem;
     padding: var(--lf-space-3) var(--lf-space-4);
@@ -455,14 +589,14 @@
     box-shadow: var(--lf-shadow-lg);
     opacity: 0;
     pointer-events: none;
-    transform: translate(-50%, 6px);
+    transform: translateY(6px);
     transition:
       opacity var(--lf-dur) var(--lf-ease),
       transform var(--lf-dur) var(--lf-ease);
   }
   .person:hover .card {
     opacity: 1;
-    transform: translate(-50%, 0);
+    transform: none;
   }
 
   /* ── Panneau de lecture ── */

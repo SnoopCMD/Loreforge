@@ -14,15 +14,19 @@ import {
   type SceneView,
   type SessionState,
   type SkillEntry,
+  type TalkPhase,
 } from "../api";
 import { universeThemeVars, type Palette } from "../theme/universe";
 import { openStream } from "./stream";
 import { cleanNarration, stripTrailingOptions } from "./text";
 
-export type FeedItem =
+// `talk` : le tour appartient à une conversation avec ces personnages.
+// L'histoire reste une seule ; l'écran range ces tours à part.
+export type FeedItem = (
   | { kind: "gm"; text: string }
   | { kind: "player"; text: string }
-  | { kind: "roll"; roll: RollResult };
+  | { kind: "roll"; roll: RollResult }
+) & { talk?: string[] | null };
 
 /** Durée de l'animation des dés avant que le récit reprenne. */
 export const ROLL_ANIMATION_MS = 1400;
@@ -42,6 +46,8 @@ export class Game {
   lastAction = $state<string | null>(null);
 
   scene = $state<SceneView | null>(null);
+  /** Interlocuteurs de la conversation en cours ; null hors conversation. */
+  talk = $state<string[] | null>(null);
   pendingRoll = $state<RollRequest | null>(null);
   /** Jet tout juste lancé, en cours d'animation. */
   rolling = $state<RollResult | null>(null);
@@ -77,6 +83,7 @@ export class Game {
   applyState(state: SessionState): void {
     this.state = state;
     this.scene = state.scene;
+    this.talk = state.scene?.talk?.length ? state.scene.talk : null;
     this.pendingRoll = state.pending_roll;
     this.souffle = state.souffle;
     this.souffleMax = state.souffle_max;
@@ -84,15 +91,17 @@ export class Game {
     this.skills = state.skills;
     const feed: FeedItem[] = [];
     state.log.forEach((entry, i) => {
+      // Quitter une conversation se raconte dans le récit principal.
+      const talk = entry.talk && entry.talk.phase !== "close" ? entry.talk.with : null;
       if (entry.role === "player") {
-        // Entrée vide : tour de continuation après un jet.
-        if (entry.text.trim()) feed.push({ kind: "player", text: entry.text });
+        // Entrée vide : continuation après un jet, ou abord d'un personnage.
+        if (entry.text.trim()) feed.push({ kind: "player", text: entry.text, talk });
         return;
       }
       // Récit seul quand le serveur le connaît ; sinon on retire les puces
       // d'options de la dernière réponse, affichées en boutons.
       const text = entry.narration ?? (i === state.log.length - 1 ? stripTrailingOptions(entry.text) : entry.text);
-      feed.push({ kind: "gm", text: cleanNarration(text) });
+      feed.push({ kind: "gm", text: cleanNarration(text), talk });
     });
     this.feed = feed;
   }
@@ -107,9 +116,35 @@ export class Game {
     if (!this.error) await this.refresh();
   }
 
-  /** Joue une action (texte libre, option ou élément cliquable). */
+  /** Joue une action (texte libre, option) — ou une réplique, en conversation. */
   act(text: string): Promise<void> {
-    return this.run("/turn", { player_input: text }, text);
+    return this.run("/turn", this.turnBody(text, "say"), text);
+  }
+
+  private turnBody(text: string, phase: TalkPhase, talk = this.talk) {
+    return talk ? { player_input: text, talk: { with: talk, phase } } : { player_input: text };
+  }
+
+  /** Aborde un ou plusieurs personnages présents. */
+  async openTalk(names: string[]): Promise<void> {
+    if (this.busy || !names.length) return;
+    this.talk = names;
+    await this.run("/turn", this.turnBody("", "open"), null);
+    if (this.error) this.talk = null;
+  }
+
+  /** Fait entrer un autre présent dans la conversation (à la prochaine réplique). */
+  joinTalk(name: string): void {
+    if (this.talk && !this.talk.includes(name)) this.talk = [...this.talk, name];
+  }
+
+  /** Quitte la conversation : le MJ la clôt et rend des actions. */
+  async closeTalk(): Promise<void> {
+    const talk = this.talk;
+    if (this.busy || !talk) return;
+    this.talk = null;
+    await this.run("/turn", this.turnBody("", "close", talk), null);
+    if (this.error) this.talk = talk;
   }
 
   async roll(): Promise<void> {
@@ -122,17 +157,17 @@ export class Game {
       this.rolling = result;
       await new Promise((r) => setTimeout(r, ROLL_ANIMATION_MS));
       // Les dés posés rejoignent le récit ; pas avant, sinon ils s'affichent deux fois.
-      this.feed.push({ kind: "roll", roll: result });
+      this.feed.push({ kind: "roll", roll: result, talk: this.talk });
       this.rolling = null;
       this.busy = false;
       // Le récit reprend là où le MJ l'avait suspendu.
-      await this.run("/turn", { player_input: "" }, null);
+      await this.run("/turn", this.turnBody("", "say"), null);
     } catch (err) {
       this.busy = false;
       this.rolling = null;
       if (err instanceof ApiError && err.code === "roll_already_pending") {
         this.pendingRoll = null;
-        await this.run("/turn", { player_input: "" }, null);
+        await this.run("/turn", this.turnBody("", "say"), null);
         return;
       }
       this.error = err instanceof Error ? err.message : String(err);
@@ -168,7 +203,9 @@ export class Game {
     this.error = null;
     this.live = "";
     this.lastAction = playerText;
-    if (playerText) this.feed.push({ kind: "player", text: playerText });
+    const sent = (body as { talk?: { with: string[]; phase: TalkPhase } }).talk;
+    const talk = sent && sent.phase !== "close" ? sent.with : null;
+    if (playerText) this.feed.push({ kind: "player", text: playerText, talk });
     const previousScene = this.scene;
     // Les anciennes options disparaissent dès qu'on agit.
     if (this.scene) this.scene = { ...this.scene, choices: [], hotspots: [] };
@@ -184,7 +221,7 @@ export class Game {
         roll: (r: RollResult) => {
           // Jet consommé par ce tour : déjà affiché s'il vient d'être lancé ici.
           const last = this.feed.at(-1);
-          if (!(last?.kind === "roll")) this.feed.push({ kind: "roll", roll: r });
+          if (!(last?.kind === "roll")) this.feed.push({ kind: "roll", roll: r, talk });
         },
         state_patch: (p: { souffle?: number; pending_roll?: RollRequest; skills?: SkillEntry[]; facts?: string[] }) => {
           if (typeof p.souffle === "number") this.souffle = p.souffle;
@@ -218,7 +255,7 @@ export class Game {
       this.error = err instanceof Error ? err.message : String(err);
     } finally {
       const text = cleanNarration(this.live).trim();
-      if (text) this.feed.push({ kind: "gm", text });
+      if (text) this.feed.push({ kind: "gm", text, talk });
       // Rien n'a été narré : le tour n'a pas eu lieu, l'action se rejoue.
       else if (playerText && this.feed.at(-1)?.kind === "player") this.feed.pop();
       this.live = "";
