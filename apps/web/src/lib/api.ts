@@ -78,6 +78,8 @@ const MESSAGES: Record<string, string> = {
   ai_unavailable: "L'IA n'est pas disponible sur ce serveur.",
   no_locations: "Ce codex n'a pas encore de lieu validé à placer sur une carte.",
   layout_failed: "Le cartographe n'a pas pu lire vos lieux. Réessayez.",
+  paint_failed: "Le peintre n'a pas pu repeindre la carte. Réessayez.",
+  paint_quota: "Limite de peintures atteinte pour aujourd'hui (20). Revenez demain.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -236,6 +238,30 @@ export async function uploadMap(bibleId: string, file: File) {
 /** Générateur (R5) : le serveur place les lieux, le navigateur dessine. */
 export const layoutMap = async (bibleId: string) =>
   (await request<{ layout: MapLayout }>(`/bibles/${bibleId}/codex/map/layout`, json("POST", {}))).layout;
+
+/** Rendu peint (R5) : renvoie l'image repeinte, sans l'enregistrer. */
+export async function paintMap(bibleId: string, draft: Blob, width: number, height: number): Promise<Blob> {
+  const form = new FormData();
+  form.append("file", new File([draft], "dessin.jpg", { type: draft.type || "image/jpeg" }));
+  form.append("width", String(width));
+  form.append("height", String(height));
+  let res: Response;
+  try {
+    res = await fetch(`/api/bibles/${bibleId}/codex/map/paint`, { method: "POST", body: form, credentials: "same-origin" });
+  } catch {
+    throw new ApiError("network", 0);
+  }
+  if (!res.ok) {
+    let code = `http_${res.status}`;
+    try {
+      code = ((await res.json()) as { error?: string }).error ?? code;
+    } catch {
+      /* corps non-JSON */
+    }
+    throw new ApiError(code, res.status);
+  }
+  return res.blob();
+}
 
 export const setPins = async (bibleId: string, pins: Array<{ id: string; x: number | null; y: number | null }>) =>
   (await request<{ entries: CodexEntry[] }>(`/bibles/${bibleId}/codex/map/pins`, json("PUT", { pins }))).entries;

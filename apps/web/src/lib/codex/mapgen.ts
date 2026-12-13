@@ -200,6 +200,8 @@ function buildFields(layout: MapLayout, seed: number, w: number, h: number): Fie
       // Bruit de déchiquetage, calculé seulement près d'un lieu : sans lui,
       // la zone qu'un lieu modèle sortait en disque parfait.
       let rag = -1;
+      // Lacs creusés APRÈS le plancher « pieds au sec » : sinon il les comblait.
+      let lakeCut = 0;
 
       for (const p of places) {
         const dx = (u - p.x) * aspect;
@@ -242,8 +244,9 @@ function buildFields(layout: MapLayout, seed: number, w: number, h: number): Fie
             break;
           }
           case "lake": {
-            // Le lac juste à côté du lieu, qui reste au sec.
-            e -= gauss(dx - 0.035, dy - 0.02, 0.03) * 0.6;
+            // Des basses terres autour, et le lac juste à côté du lieu.
+            e = lerp(e, 0.14 + base * 0.1, Math.min(1, gauss(dx, dy, 0.09) * jag) * 0.7);
+            lakeCut = Math.max(lakeCut, Math.min(1, gauss(dx - 0.06 * aspect, dy - 0.01, 0.048) * (0.7 + 0.6 * rag)));
             break;
           }
           case "forest":
@@ -269,6 +272,7 @@ function buildFields(layout: MapLayout, seed: number, w: number, h: number): Fie
           if (e < ragged) e = ragged;
         }
       }
+      if (lakeCut > 0) e = lerp(e, -0.12, lakeCut);
       const i = py * w + px;
       elev[i] = e;
       moist[i] = clamp(m);

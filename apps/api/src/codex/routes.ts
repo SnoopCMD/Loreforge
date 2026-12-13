@@ -33,6 +33,16 @@ import {
 } from "./db";
 import { extractCodex, type ExtractedEntry } from "./extract";
 import {
+  base64ToBytes,
+  buildPaintPrompt,
+  MAP_PAINT_MODEL,
+  MAX_PAINTS_PER_DAY,
+  PAINT_INPUT_MAX_BYTES,
+  paintQuotaKey,
+  paintSize,
+  sniffImageType,
+} from "./mappaint";
+import {
   buildMapLayoutMessage,
   MAP_LAYOUT_MODEL,
   MAP_LAYOUT_PROMPT,
@@ -197,6 +207,62 @@ codex.post("/:id/codex/map/layout", async (c) => {
     }
     return c.json({ error: "layout_failed" }, 502);
   }
+});
+
+// POST /:id/codex/map/paint — rendu peint (R5) : le dessin du générateur
+// (miniature) est repeint par un modèle d'image qui garde la géographie.
+// Rien n'est enregistré : l'image revient au navigateur, qui la montre à côté
+// du dessin ; l'auteur garde l'une ou l'autre (PUT …/map).
+codex.post("/:id/codex/map/paint", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  if (!c.env.AI) return c.json({ error: "ai_unavailable" }, 503);
+  let form: Record<string, unknown>;
+  try {
+    form = await c.req.parseBody();
+  } catch {
+    return c.json({ error: "missing_file" }, 400);
+  }
+  const file = form["file"];
+  if (!(file instanceof File)) return c.json({ error: "missing_file" }, 400);
+  if (!isSupportedType(bareType(file.type || ""))) return c.json({ error: "unsupported_type" }, 400);
+  if (file.size > PAINT_INPUT_MAX_BYTES) return c.json({ error: "image_too_large" }, 413);
+
+  const quotaKey = paintQuotaKey(c.get("user").id);
+  const used = Number((await c.env.CACHE.get(quotaKey)) ?? 0);
+  if (used >= MAX_PAINTS_PER_DAY) return c.json({ error: "paint_quota" }, 429);
+
+  const size = paintSize(Number(form["width"]), Number(form["height"]));
+  const body = new FormData();
+  body.append("prompt", buildPaintPrompt({ title: bible.title, mood: String(form["mood"] ?? "") }));
+  body.append("input_image_0", file);
+  body.append("width", String(size.width));
+  body.append("height", String(size.height));
+  // FormData n'expose ni son corps ni sa frontière : on passe par Response.
+  const multipart = new Response(body);
+
+  let out: { image?: string } | null;
+  try {
+    const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
+    out = (await ai.run(MAP_PAINT_MODEL, {
+      multipart: { body: multipart.body, contentType: multipart.headers.get("content-type") },
+    })) as { image?: string } | null;
+  } catch (err) {
+    console.error("[codex] peinture de carte échouée :", err);
+    return c.json({ error: "paint_failed" }, 502);
+  }
+  if (!out?.image) {
+    console.error("[codex] peinture de carte : réponse sans image");
+    return c.json({ error: "paint_failed" }, 502);
+  }
+  const bytes = base64ToBytes(out.image);
+  const type = sniffImageType(bytes);
+  if (!type) return c.json({ error: "paint_failed" }, 502);
+  await c.env.CACHE.put(quotaKey, String(used + 1), { expirationTtl: 2 * 24 * 3600 });
+  console.log(`[codex] carte peinte : ${size.width}×${size.height}, ${bytes.length} o`);
+  return new Response(bytes, {
+    headers: { "content-type": type, "cache-control": "no-store", "x-paints-left": String(MAX_PAINTS_PER_DAY - used - 1) },
+  });
 });
 
 // PUT /:id/codex/map/pins — pose (ou retire, pos null) plusieurs épingles d'un
