@@ -23,6 +23,7 @@
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import { KIND_LOOK } from "./kinds";
+  import { mdHtml } from "./md";
 
   // Galerie de références (R5, reprise de la v1) : des tableaux d'images qui
   // disent à quoi ressemble l'univers. On les rattache aux fiches du codex
@@ -206,27 +207,6 @@
   async function adopt(p: Palette | null) {
     const t = await attempt("theme", () => setUniverseTheme(bibleId, p), "Le thème n'a pas pu être enregistré.");
     if (t !== undefined) ontheme(t);
-  }
-
-  /** Markdown minimal de l'analyse : paragraphes, listes, gras, italique. */
-  function md(text: string): string {
-    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const inline = (s: string) =>
-      esc(s)
-        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*(.+?)\*/g, "<em>$1</em>");
-    return text
-      .trim()
-      .split(/\n{2,}/)
-      .map((block) => {
-        const lines = block.split("\n");
-        if (lines.every((l) => /^\s*[-*] /.test(l))) {
-          return `<ul>${lines.map((l) => `<li>${inline(l.replace(/^\s*[-*] /, ""))}</li>`).join("")}</ul>`;
-        }
-        if (/^#{2,4} /.test(block)) return `<h4>${inline(block.replace(/^#+ /, ""))}</h4>`;
-        return `<p>${inline(block.replace(/\n/g, " "))}</p>`;
-      })
-      .join("");
   }
 
   // ── Style visuel (images générées des fiches et peinture de la carte) ──
@@ -428,7 +408,7 @@
             {#if busy === "analyze"}
               <p class="hint">Les huit premières images sont lues ensemble : comptez une à deux minutes.</p>
             {:else if board.analysis_md}
-              <div class="analysis">{@html md(board.analysis_md)}</div>
+              <div class="analysis">{@html mdHtml(board.analysis_md)}</div>
               {#if board.palettes.length}
                 <div class="palettes">
                   {#each board.palettes as p (p.name)}

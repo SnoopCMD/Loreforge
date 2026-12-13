@@ -12,6 +12,8 @@ export interface BibleRow {
   art_style?: string | null;
   /** Palette du thème de l'univers (R5), JSON ; absente avant la migration 0016. */
   theme_json?: string | null;
+  /** Vue d'ensemble rédigée (R5), JSON ; absente avant la migration 0017. */
+  overview_json?: string | null;
   status: string;
   created_at: number;
   updated_at: number;

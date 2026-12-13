@@ -21,6 +21,8 @@
   import MapEditor from "../lib/codex/MapEditor.svelte";
   import References from "../lib/codex/References.svelte";
   import Inbox from "../lib/codex/Inbox.svelte";
+  import Overview from "../lib/codex/Overview.svelte";
+  import WritingModal from "../lib/codex/WritingModal.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -42,6 +44,11 @@
   let proposals = $state<CanonProposal[]>([]);
   // Champ à mettre en avant quand on ouvre une fiche depuis « Zones floues ».
   let focusField = $state<string | null>(null);
+  // Session d'écriture (modale) : ouverte depuis l'en-tête ou la vue d'ensemble.
+  let writingOpen = $state<{ thread?: string; text?: string } | null>(null);
+  // La vue d'ensemble se recharge quand on revient d'une session d'écriture.
+  let overviewKey = $state(0);
+
   function openEntry(entryId: string, field?: string) {
     if (field === "map") return setView("map");
     focusField = field ?? null;
@@ -62,9 +69,10 @@
   void load();
 
   // ── Volet : les fiches, la carte du monde ou la galerie d'images (R5) ──
-  type View = "cards" | "map" | "gallery" | "inbox";
+  type View = "overview" | "cards" | "map" | "gallery" | "inbox";
   const VIEW_PATH: Record<View, string> = {
-    cards: "",
+    overview: "",
+    cards: "/codex/fiches",
     map: "/codex/carte",
     gallery: "/codex/galerie",
     inbox: "/codex/a-faire",
@@ -76,7 +84,9 @@
         ? "gallery"
         : location.hash.endsWith("/a-faire")
           ? "inbox"
-          : "cards",
+          : location.hash.endsWith("/fiches")
+            ? "cards"
+            : "overview",
   );
   function setView(v: View) {
     view = v;
@@ -164,7 +174,10 @@
         res.created === 0
           ? "Rien de nouveau : tout ce que la bible nomme est déjà au codex."
           : `${res.created} entrée${res.created > 1 ? "s" : ""} proposée${res.created > 1 ? "s" : ""}${res.skipped ? ` · ${res.skipped} déjà connue${res.skipped > 1 ? "s" : ""}` : ""}.`;
-      if (res.created) kindFilter = "draft";
+      if (res.created) {
+        kindFilter = "draft";
+        setView("cards");
+      }
     } catch (err) {
       actionError = err instanceof ApiError ? err.message : "L'extraction a échoué.";
     } finally {
@@ -207,6 +220,7 @@
       </p>
     {/if}
     <div class="head-actions">
+      <Button variant="secondary" onclick={() => (writingOpen = {})}><Icon name="feather" size={16} /> Session d'écriture</Button>
       <Button variant="secondary" href={legacy(`/bible/${id}`)}>Sections et analyse</Button>
       <Button variant="secondary" href={`#/univers/${id}/jouer`}><Icon name="play" size={16} /> Jouer</Button>
       <Button onclick={runExtract} disabled={extracting || !codex}>
@@ -241,7 +255,7 @@
             <Button size="sm" variant="ghost" onclick={() => (confirmRejectAll = false)}>Non</Button>
             <Button size="sm" variant="danger" onclick={() => review([], "all")}>Écarter</Button>
           {:else}
-            <Button size="sm" variant="ghost" onclick={() => (kindFilter = "draft")}>Voir</Button>
+            <Button size="sm" variant="ghost" onclick={() => { kindFilter = "draft"; setView("cards"); }}>Voir</Button>
             <Button size="sm" variant="ghost" onclick={() => (confirmRejectAll = true)}>Tout écarter</Button>
             <Button size="sm" onclick={() => review("all", [])}><Icon name="check" size={16} /> Tout valider</Button>
           {/if}
@@ -273,6 +287,9 @@
     {/if}
 
     <div class="views" role="tablist" aria-label="Volet de l'atelier">
+      <button role="tab" aria-selected={view === "overview"} class:on={view === "overview"} onclick={() => setView("overview")}>
+        <Icon name="feather" size={16} /> Vue d'ensemble
+      </button>
       <button role="tab" aria-selected={view === "cards"} class:on={view === "cards"} onclick={() => setView("cards")}>
         <Icon name="library" size={16} /> Fiches
       </button>
@@ -289,7 +306,23 @@
       </button>
     </div>
 
-    {#if view === "inbox"}
+    {#if view === "overview"}
+      {#key overviewKey}
+        <Overview
+          bibleId={id}
+          {title}
+          {entries}
+          kinds={codex.kinds}
+          map={codex.map}
+          {boards}
+          theme={codex.theme}
+          pending={proposals.length + drafts.length}
+          onselect={(eid) => (selectedId = eid)}
+          onview={setView}
+          onwrite={(o) => (writingOpen = o ?? {})}
+        />
+      {/key}
+    {:else if view === "inbox"}
       <Inbox
         bibleId={id}
         {proposals}
@@ -424,6 +457,18 @@
     onclose={() => {
       selectedId = null;
       focusField = null;
+    }}
+  />
+{/if}
+
+{#if writingOpen}
+  <WritingModal
+    bibleId={id}
+    initialThread={writingOpen.thread ?? null}
+    initialText={writingOpen.text ?? ""}
+    onclose={() => {
+      writingOpen = null;
+      overviewKey++;
     }}
   />
 {/if}

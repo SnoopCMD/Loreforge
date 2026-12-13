@@ -34,6 +34,7 @@ import {
 import { extractCodex, type ExtractedEntry } from "./extract";
 import { buildEntityImagePrompt, entityImageSize } from "./entityart";
 import { parsePalette, serializePalette } from "../bibles/palette";
+import { generateOverview, MAX_OVERVIEWS_PER_DAY, readOverview } from "./overview";
 import {
   buildPaintPrompt,
   cleanArtStyle,
@@ -113,6 +114,77 @@ codex.get("/:id/codex", async (c) => {
 // PUT /:id/codex/theme — { palette } : thème de l'univers (R5), en général une
 // palette tirée d'un tableau de références analysé ; { palette: null } revient
 // à la DA par défaut. Les nouvelles parties le prennent d'office.
+// GET /:id/codex/overview — la vue d'ensemble : la synthèse rédigée (si elle
+// existe) et si elle date, plus les parties jouées et les sessions d'écriture
+// de l'univers. Le reste de la page vient de GET /:id/codex.
+codex.get("/:id/codex/overview", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const overview = readOverview(bible.overview_json);
+  const [latest, sessions, writing] = await Promise.all([
+    c.env.DB.prepare(`SELECT MAX(updated_at) AS at FROM codex_entries WHERE bible_id = ?`)
+      .bind(bible.id)
+      .first<{ at: number | null }>(),
+    c.env.DB.prepare(
+      `SELECT gs.id, gs.status, gs.format, gs.created_at, gs.finished_at,
+              substr(gs.summary_md, 1, 600) AS summary,
+              (SELECT ch.name FROM session_members sm JOIN characters ch ON ch.id = sm.character_id
+                WHERE sm.session_id = gs.id AND sm.character_id IS NOT NULL LIMIT 1) AS character_name
+         FROM game_sessions gs
+        WHERE gs.bible_id = ?
+        ORDER BY gs.created_at DESC LIMIT 6`,
+    )
+      .bind(bible.id)
+      .all(),
+    c.env.DB.prepare(
+      `SELECT s.id, s.title, s.updated_at,
+              (SELECT COUNT(*) FROM writing_messages m WHERE m.writing_id = s.id) AS message_count
+         FROM writing_sessions s WHERE s.bible_id = ? ORDER BY s.updated_at DESC LIMIT 4`,
+    )
+      .bind(bible.id)
+      .all(),
+  ]);
+  const changedAt = Math.max(bible.updated_at, latest?.at ?? 0);
+  const played = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM game_sessions WHERE bible_id = ?`)
+    .bind(bible.id)
+    .first<{ n: number }>();
+  return c.json({
+    overview,
+    stale: !!overview && changedAt > overview.generated_at,
+    sessions: sessions.results,
+    sessions_count: played?.n ?? 0,
+    writing: writing.results,
+  });
+});
+
+// POST /:id/codex/overview/generate — (ré)écrit la synthèse : un appel IA,
+// dix par jour et par auteur au plus.
+codex.post("/:id/codex/overview/generate", async (c) => {
+  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "not_configured" }, 503);
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const entries = await listEntries(c.env.DB, bible.id);
+  if (!(bible.canon_md ?? "").trim() && !entries.length) return c.json({ error: "empty_universe" }, 409);
+
+  const key = `overview:${c.get("user").id}:${new Date().toISOString().slice(0, 10)}`;
+  const used = Number((await c.env.CACHE.get(key)) ?? 0);
+  if (used >= MAX_OVERVIEWS_PER_DAY) return c.json({ error: "overview_quota" }, 429);
+
+  let overview;
+  try {
+    overview = await generateOverview(c.env.ANTHROPIC_API_KEY, bible.title, bible.canon_md ?? "", entries);
+  } catch (err) {
+    console.error(`[overview] ${bible.id} :`, err);
+    return c.json({ error: "overview_failed" }, 502);
+  }
+  await c.env.CACHE.put(key, String(used + 1), { expirationTtl: 2 * 24 * 3600 });
+  // updated_at de la bible inchangé : la synthèse ne la « modifie » pas.
+  await c.env.DB.prepare(`UPDATE bibles SET overview_json = ? WHERE id = ?`)
+    .bind(JSON.stringify(overview), bible.id)
+    .run();
+  return c.json({ overview, stale: false });
+});
+
 codex.put("/:id/codex/theme", async (c) => {
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);

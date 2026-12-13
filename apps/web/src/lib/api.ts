@@ -97,6 +97,16 @@ const MESSAGES: Record<string, string> = {
   invalid_links: "Trop de fiches liées à cette image.",
   invalid_palette: "Cette palette est invalide.",
   already_decided: "Cet élément a déjà été tranché.",
+  writing_failed: "La réponse s'est interrompue. Réessayez.",
+  not_configured: "Le service d'IA n'est pas configuré sur ce serveur.",
+  too_many_sessions: "Cet univers a atteint son nombre maximal de sessions d'écriture (50).",
+  session_full: "Cette session est pleine : ouvrez-en une nouvelle.",
+  empty_session: "La session est vide : écrivez d'abord quelques idées.",
+  integration_failed: "La relecture de la session a échoué. Réessayez.",
+  invalid_entries: "Rien à ajouter : chaque bloc doit avoir un texte.",
+  overview_quota: "Limite atteinte : 10 vues d'ensemble par jour.",
+  overview_failed: "La vue d'ensemble n'a pas pu être rédigée. Réessayez.",
+  empty_universe: "L'univers est encore vide : ajoutez du texte ou des fiches d'abord.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -312,6 +322,136 @@ export const analyzeMoodboard = (bibleId: string, id: string) =>
     `/bibles/${bibleId}/moodboards/${id}/analyze`,
     { method: "POST" },
   );
+// ── Sessions d'écriture (partenaire d'écriture de la v1) ──
+
+export interface WritingThread {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
+  message_count?: number;
+}
+export interface WritingMessage {
+  id?: string;
+  role: "user" | "assistant";
+  content: string;
+}
+export interface WritingDraft {
+  section_id: string;
+  title: string;
+  content_md: string;
+}
+export interface BibleSection {
+  id: string;
+  title: string;
+  kind: "section" | "folder";
+  parent_id: string | null;
+}
+
+export const listWritingThreads = async (bibleId: string) =>
+  (await request<{ sessions: WritingThread[] }>(`/bibles/${bibleId}/writing`)).sessions;
+export const createWritingThread = async (bibleId: string) =>
+  (await request<{ session: WritingThread }>(`/bibles/${bibleId}/writing`, json("POST", {}))).session;
+export const getWritingThread = (bibleId: string, id: string) =>
+  request<{ session: WritingThread; messages: WritingMessage[] }>(`/bibles/${bibleId}/writing/${id}`);
+export const deleteWritingThread = (bibleId: string, id: string) =>
+  request<{ ok: true }>(`/bibles/${bibleId}/writing/${id}`, { method: "DELETE" });
+export const integrateWriting = (bibleId: string, id: string) =>
+  request<{ summary: string; entries: WritingDraft[] }>(`/bibles/${bibleId}/writing/${id}/integrate`, json("POST", {}));
+export const applyWriting = (bibleId: string, id: string, entries: WritingDraft[]) =>
+  request<{ applied: number; created: number }>(`/bibles/${bibleId}/writing/${id}/apply`, json("POST", { entries }));
+export const listSections = async (bibleId: string) =>
+  (await request<{ sections: BibleSection[] }>(`/bibles/${bibleId}/sections`)).sections;
+
+/**
+ * Envoie un message au partenaire d'écriture et lit sa réponse en flux (SSE :
+ * delta, done, error). Résout avec le titre du fil ; lève une ApiError sinon.
+ */
+export async function sendWritingMessage(
+  bibleId: string,
+  id: string,
+  text: string,
+  ondelta: (chunk: string) => void,
+): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/bibles/${bibleId}/writing/${id}/message`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  } catch {
+    throw new ApiError("network", 0);
+  }
+  if (!res.ok || !res.body) {
+    let code = `http_${res.status}`;
+    try {
+      code = ((await res.json()) as { error?: string }).error ?? code;
+    } catch {
+      /* corps non-JSON */
+    }
+    throw new ApiError(code, res.status);
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let title: string | null = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let cut: number;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      const event = /^event: (.*)$/m.exec(block)?.[1];
+      const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (!event || !data) continue;
+      const payload = JSON.parse(data) as { text?: string; title?: string; error?: string };
+      if (event === "delta" && payload.text) ondelta(payload.text);
+      else if (event === "done") title = payload.title ?? "";
+      else if (event === "error") throw new ApiError(payload.error ?? "writing_failed", 502);
+    }
+  }
+  if (title === null) throw new ApiError("writing_failed", 502);
+  return title;
+}
+
+// ── Vue d'ensemble de l'univers (R5) ──
+
+export interface OverviewPart {
+  title: string;
+  icon: "map" | "users" | "flag" | "gem" | "quest" | "feather" | "sparkle" | "rule" | "bulb" | "palette";
+  body_md: string;
+  entries: string[];
+}
+export interface Overview {
+  tagline: string;
+  pitch: string;
+  parts: OverviewPart[];
+  threads: string[];
+  generated_at: number;
+}
+export interface OverviewSession {
+  id: string;
+  status: string;
+  format: string;
+  created_at: number;
+  finished_at: number | null;
+  summary: string | null;
+  character_name: string | null;
+}
+export interface OverviewData {
+  overview: Overview | null;
+  stale: boolean;
+  sessions: OverviewSession[];
+  sessions_count: number;
+  writing: WritingThread[];
+}
+export const getOverview = (bibleId: string) => request<OverviewData>(`/bibles/${bibleId}/codex/overview`);
+export const generateOverviewText = async (bibleId: string) =>
+  (await request<{ overview: Overview }>(`/bibles/${bibleId}/codex/overview/generate`, json("POST", {}))).overview;
+
 // ── Boîte canon (R5) : ce que les parties ont inventé, à trancher ──
 
 export interface CanonProposal {

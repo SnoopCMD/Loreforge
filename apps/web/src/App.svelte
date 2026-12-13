@@ -16,7 +16,7 @@
   const PUBLIC = new Set(["/", "/connexion", "/design"]);
 
   // #/univers/:id → atelier de la bible (codex) ; …/carte → son volet Carte.
-  const universeId = $derived(route.path.match(/^\/univers\/([^/]+)(?:\/codex(?:\/carte|\/galerie|\/a-faire)?)?$/)?.[1] ?? null);
+  const universeId = $derived(route.path.match(/^\/univers\/([^/]+)(?:\/codex(?:\/fiches|\/carte|\/galerie|\/a-faire)?)?$/)?.[1] ?? null);
   // #/univers/:id/jouer → lancer une partie ; #/partie/:id → la partie, en plein écran.
   // #/univers/:id/jouer/:entrée → « Jouer ici » (R5) : la partie s'ouvre sur ce lieu ou cette quête.
   const launchMatch = $derived(route.path.match(/^\/univers\/([^/]+)\/jouer(?:\/([^/]+))?$/));
