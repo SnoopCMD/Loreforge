@@ -2415,6 +2415,11 @@ export class GameSession extends DurableObject<Env> {
         // et l'écran de scène (R3) leurs portraits et décors.
         const refs = resolveSceneRefs(scene, await this.ensureCodex(meta.bibleId));
         await this.ctx.storage.put("scene_refs", refs);
+        console.log(`[game-session] scène reliée ${meta.sessionId} :`, {
+          lieu: refs.location ? Boolean(refs.location.id) : null,
+          pnj: `${refs.present.filter((p) => p.id).length}/${refs.present.length}`,
+          codex: (await this.ensureCodex(meta.bibleId)).length,
+        });
         await send("scene", { ...scene, refs });
       }
 
