@@ -303,6 +303,12 @@
           <Icon name="trash" size={16} />
         </Button>
         <span class="spacer"></span>
+        {#if entry.status === "canon" && (entry.kind === "location" || entry.kind === "quest")}
+          <!-- « Jouer ici » (R5) : tester une scène de sa bible en un clic. -->
+          <Button size="md" variant="secondary" href={`#/univers/${bibleId}/jouer/${entry.id}`}>
+            <Icon name="play" size={16} /> Jouer ici
+          </Button>
+        {/if}
         {#if entry.status === "draft"}
           <Button size="md" onclick={() => save("canon")} disabled={saving || !draft.name.trim()}>
             <Icon name="check" size={17} /> Valider

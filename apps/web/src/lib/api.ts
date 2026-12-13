@@ -185,6 +185,8 @@ export interface CodexEntry {
   body_md: string;
   fields: Record<string, string | string[]>;
   image_url: string | null;
+  /** Position sur la carte de l'univers, en fraction (0..1). */
+  map_pos: MapPos | null;
   status: "canon" | "draft";
   source_section_id: string | null;
   completeness: number;
@@ -200,15 +202,34 @@ export interface CodexLink {
   relation: string;
 }
 
+export interface MapPos {
+  x: number;
+  y: number;
+}
+
+export interface WorldMap {
+  image_url: string;
+}
+
 export interface Codex {
   kinds: CodexKindSpec[];
   entries: CodexEntry[];
   links: CodexLink[];
+  map: WorldMap | null;
 }
 
 export type CodexEntryInput = Partial<
-  Pick<CodexEntry, "kind" | "name" | "aliases" | "summary" | "body_md" | "fields" | "status">
+  Pick<CodexEntry, "kind" | "name" | "aliases" | "summary" | "body_md" | "fields" | "status" | "map_pos">
 >;
+
+export async function uploadMap(bibleId: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return (await request<{ map: WorldMap }>(`/bibles/${bibleId}/codex/map`, { method: "PUT", body: form })).map;
+}
+
+export const removeMap = (bibleId: string) =>
+  request<{ map: null }>(`/bibles/${bibleId}/codex/map`, { method: "DELETE" });
 
 export const getBible = (id: string) => request<{ id: string; title: string; status: string }>(`/bibles/${id}`);
 
@@ -354,10 +375,21 @@ export type SessionFormat = "oneshot" | "mini" | "campaign";
 export const listCharacters = async (bibleId: string) =>
   (await request<{ characters: CharacterCard[] }>(`/characters?bible_id=${encodeURIComponent(bibleId)}`)).characters;
 
-export const createSession = (bibleId: string, characterId: string | null, format: SessionFormat) =>
+export const createSession = (
+  bibleId: string,
+  characterId: string | null,
+  format: SessionFormat,
+  openingId: string | null = null,
+) =>
   request<{ session_id: string; setup_questions: string[]; mode: string }>(
     "/sessions",
-    json("POST", { bible_id: bibleId, character_id: characterId, format, mode: "solo" }),
+    json("POST", {
+      bible_id: bibleId,
+      character_id: characterId,
+      format,
+      mode: "solo",
+      ...(openingId ? { opening: { entry_id: openingId } } : {}),
+    }),
   );
 
 export const getSessionState = (id: string) => request<SessionState>(`/sessions/${id}/state`);

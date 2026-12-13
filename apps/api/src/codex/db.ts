@@ -13,6 +13,9 @@ export interface EntryRow {
   fields_json: string;
   image_r2_key: string | null;
   image_content_type: string | null;
+  /** Position sur la carte de l'univers, en fraction (0..1) ; lieux seulement. */
+  map_x?: number | null;
+  map_y?: number | null;
   status: "canon" | "draft";
   source_section_id: string | null;
   sort_order: number;
@@ -51,6 +54,10 @@ export function toPublicEntry(row: EntryRow) {
     image_url: row.image_r2_key
       ? `/api/bibles/${row.bible_id}/codex/${row.id}/image?v=${row.updated_at}`
       : null,
+    map_pos:
+      typeof row.map_x === "number" && typeof row.map_y === "number"
+        ? { x: row.map_x, y: row.map_y }
+        : null,
     status: row.status,
     source_section_id: row.source_section_id,
     completeness: Math.round(completeness(row.kind, row.summary, fields) * 100) / 100,
@@ -134,5 +141,23 @@ export function codexPurgeStatements(db: D1Database, bibleId: string): D1Prepare
   return [
     db.prepare(`DELETE FROM codex_links WHERE bible_id = ?`).bind(bibleId),
     db.prepare(`DELETE FROM codex_entries WHERE bible_id = ?`).bind(bibleId),
+    db.prepare(`DELETE FROM codex_maps WHERE bible_id = ?`).bind(bibleId),
   ];
+}
+
+// ── Carte de l'univers (R5) ──
+
+export interface MapRow {
+  bible_id: string;
+  r2_key: string;
+  content_type: string;
+  updated_at: number;
+}
+
+export function loadMap(db: D1Database, bibleId: string): Promise<MapRow | null> {
+  return db.prepare(`SELECT * FROM codex_maps WHERE bible_id = ?`).bind(bibleId).first<MapRow>();
+}
+
+export function toPublicMap(row: MapRow | null) {
+  return row ? { image_url: `/api/bibles/${row.bible_id}/codex/map?v=${row.updated_at}` } : null;
 }

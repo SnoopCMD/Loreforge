@@ -7,6 +7,7 @@
   import Icon, { type IconName } from "../ui/Icon.svelte";
   import { actAudioUrl, getActs, narrateAct, type ActRecord, type CodexEntry } from "../api";
   import type { Game } from "./game.svelte";
+  import PlayMap from "./PlayMap.svelte";
   import { narrationHtml } from "./text";
 
   // Menu de jeu (R4), sur le modèle des menus de RPG : Personnage · Inventaire
@@ -244,6 +245,9 @@
           <p class="empty center">Aucune quête pour l'instant. Elle s'ouvrira dès qu'un but se dessinera.</p>
         {/if}
       {:else if tab === "map"}
+        {#if game.worldMap && [...game.codex.values()].some((e) => e.kind === "location" && e.map_pos)}
+          <PlayMap {game} {canTravel} ontravel={travel} />
+        {/if}
         <ul class="places">
           {#each places as p (p.name)}
             {@const entry = game.entry(p.id)}

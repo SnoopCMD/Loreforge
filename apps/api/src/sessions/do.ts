@@ -103,6 +103,7 @@ import {
   buildActsBlock,
   buildNarratedFromSummary,
   buildSetupMessage,
+  type Opening,
   buildTableTurnMessage,
   buildSystemPrompt,
   buildTurnContext,
@@ -264,6 +265,8 @@ interface SessionMeta {
   authorFeedback: string[];
   format: string;
   trame: string | null;
+  /** « Jouer ici » (R5) : la scène 1 s'ouvre sur ce lieu ou cette quête. */
+  opening?: Opening | null;
   /**
    * "lobby" précède "setup" : les joueurs se retrouvent AVANT que la partie ne
    * démarre. Une session solo saute ce statut — son parcours ne change pas
@@ -352,6 +355,7 @@ interface InitPayload {
   format: string;
   trame: string | null;
   mode?: string;
+  opening?: Opening | null;
 }
 
 /**
@@ -634,6 +638,7 @@ export class GameSession extends DurableObject<Env> {
       authorFeedback,
       format: payload.format,
       trame: payload.trame,
+      opening: payload.opening ?? null,
       // Une table naît en lobby ; le solo démarre directement sa mise en place.
       status: payload.mode === "table" ? "lobby" : "setup",
       mode: payload.mode === "table" ? "table" : "solo",
@@ -873,7 +878,7 @@ export class GameSession extends DurableObject<Env> {
     // Le passage en 'playing' n'est commité qu'à la fin de la génération : une
     // scène 1 interrompue laisse la session en 'setup', donc rejouable via
     // POST /setup (le dernier état validé reste l'avant-setup, §résilience).
-    const stored = buildSetupMessage(questions, answers);
+    const stored = buildSetupMessage(questions, answers, meta.opening);
     return this.generate(
       meta,
       state,

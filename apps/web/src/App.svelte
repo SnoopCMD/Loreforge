@@ -15,10 +15,13 @@
   // Écrans publics (sans compte) et écrans connectés (dans la coque).
   const PUBLIC = new Set(["/", "/connexion", "/design"]);
 
-  // #/univers/:id → atelier de la bible (codex).
-  const universeId = $derived(route.path.match(/^\/univers\/([^/]+)$/)?.[1] ?? null);
+  // #/univers/:id → atelier de la bible (codex) ; …/carte → son volet Carte.
+  const universeId = $derived(route.path.match(/^\/univers\/([^/]+)(?:\/codex(?:\/carte)?)?$/)?.[1] ?? null);
   // #/univers/:id/jouer → lancer une partie ; #/partie/:id → la partie, en plein écran.
-  const launchId = $derived(route.path.match(/^\/univers\/([^/]+)\/jouer$/)?.[1] ?? null);
+  // #/univers/:id/jouer/:entrée → « Jouer ici » (R5) : la partie s'ouvre sur ce lieu ou cette quête.
+  const launchMatch = $derived(route.path.match(/^\/univers\/([^/]+)\/jouer(?:\/([^/]+))?$/));
+  const launchId = $derived(launchMatch?.[1] ?? null);
+  const openingId = $derived(launchMatch?.[2] ?? null);
   const playId = $derived(route.path.match(/^\/partie\/([^/]+)$/)?.[1] ?? null);
 
   void refreshUser();
@@ -41,7 +44,7 @@
     {#if route.path === "/bibliotheque"}
       <Library />
     {:else if launchId}
-      {#key launchId}<Launch id={launchId} />{/key}
+      {#key route.path}<Launch id={launchId} opening={openingId} />{/key}
     {:else if universeId}
       {#key universeId}<Codex id={universeId} />{/key}
     {:else if route.path === "/design"}

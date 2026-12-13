@@ -25,7 +25,9 @@ import {
   listEntries,
   listLinks,
   loadEntry,
+  loadMap,
   toPublicEntry,
+  toPublicMap,
   toPublicLink,
   type EntryRow,
 } from "./db";
@@ -38,6 +40,8 @@ codex.use("*", requireAuth);
 const MAX_ENTRIES_PER_BIBLE = 2000;
 const MAX_LINKS_PER_BIBLE = 6000;
 const MAX_RELATION = 80;
+/** Une carte se lit en détail : plus large que les portraits. */
+const MAX_MAP_BYTES = 10 * 1024 * 1024;
 
 async function owned(c: Context<AppEnv>) {
   return findOwnedBible(c.env.DB, c.req.param("id") ?? "", c.get("user").id);
@@ -71,15 +75,77 @@ async function countEntries(db: D1Database, bibleId: string): Promise<number> {
 codex.get("/:id/codex", async (c) => {
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);
-  const [entries, links] = await Promise.all([
+  const [entries, links, map] = await Promise.all([
     listEntries(c.env.DB, bible.id),
     listLinks(c.env.DB, bible.id),
+    loadMap(c.env.DB, bible.id),
   ]);
   return c.json({
     kinds: KINDS,
     entries: entries.map(toPublicEntry),
     links: links.map(toPublicLink),
+    map: toPublicMap(map),
   });
+});
+
+// ── Carte de l'univers (R5) : une image par bible, épingles sur les lieux ──
+// Déclarées AVANT /:id/codex/:eid, qui sinon prendrait « map » pour un id.
+
+codex.put("/:id/codex/map", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  let form: Record<string, unknown>;
+  try {
+    form = await c.req.parseBody();
+  } catch {
+    return c.json({ error: "missing_file" }, 400);
+  }
+  const file = form["file"];
+  if (!(file instanceof File)) return c.json({ error: "missing_file" }, 400);
+  const contentType = bareType(file.type || "");
+  if (!isSupportedType(contentType)) return c.json({ error: "unsupported_type" }, 400);
+  if (file.size > MAX_MAP_BYTES) return c.json({ error: "image_too_large" }, 413);
+
+  const previous = await loadMap(c.env.DB, bible.id);
+  const key = `codex/${bible.id}/map/${crypto.randomUUID()}.${extFor(contentType)}`;
+  await c.env.BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType } });
+  const row = { bible_id: bible.id, r2_key: key, content_type: contentType, updated_at: Date.now() };
+  await c.env.DB.prepare(
+    `INSERT INTO codex_maps (bible_id, r2_key, content_type, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(bible_id) DO UPDATE SET r2_key = excluded.r2_key,
+       content_type = excluded.content_type, updated_at = excluded.updated_at`,
+  )
+    .bind(row.bible_id, row.r2_key, row.content_type, row.updated_at)
+    .run();
+  if (previous) purge(c, [previous.r2_key]);
+  return c.json({ map: toPublicMap(row) });
+});
+
+codex.get("/:id/codex/map", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadMap(c.env.DB, bible.id);
+  const object = row ? await c.env.BUCKET.get(row.r2_key) : null;
+  if (!row || !object) return c.json({ error: "map_not_found" }, 404);
+  return new Response(object.body, {
+    headers: {
+      "content-type": row.content_type,
+      "cache-control": "private, max-age=31536000, immutable",
+    },
+  });
+});
+
+// Retirer la carte garde les positions des lieux : une nouvelle image du même
+// territoire les retrouve telles quelles.
+codex.delete("/:id/codex/map", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadMap(c.env.DB, bible.id);
+  if (row) {
+    await c.env.DB.prepare(`DELETE FROM codex_maps WHERE bible_id = ?`).bind(bible.id).run();
+    purge(c, [row.r2_key]);
+  }
+  return c.json({ map: null });
 });
 
 // POST /:id/codex — crée une entrée (canon d'emblée : c'est l'auteur qui écrit).
@@ -185,11 +251,26 @@ codex.patch("/:id/codex/:eid", async (c) => {
     }
     next.status = body.status;
   }
+  if ("map_pos" in body) {
+    const pos = body.map_pos as { x?: unknown; y?: unknown } | null;
+    if (pos === null) {
+      next.map_x = null;
+      next.map_y = null;
+    } else {
+      const x = Number(pos?.x);
+      const y = Number(pos?.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) {
+        return c.json({ error: "invalid_map_pos" }, 400);
+      }
+      next.map_x = Math.round(x * 10000) / 10000;
+      next.map_y = Math.round(y * 10000) / 10000;
+    }
+  }
   next.updated_at = Date.now();
 
   await c.env.DB.prepare(
     `UPDATE codex_entries SET kind = ?, name = ?, aliases_json = ?, summary = ?,
-       body_md = ?, fields_json = ?, status = ?, updated_at = ?
+       body_md = ?, fields_json = ?, status = ?, map_x = ?, map_y = ?, updated_at = ?
      WHERE id = ? AND bible_id = ?`,
   )
     .bind(
@@ -200,6 +281,8 @@ codex.patch("/:id/codex/:eid", async (c) => {
       next.body_md,
       next.fields_json,
       next.status,
+      next.map_x ?? null,
+      next.map_y ?? null,
       next.updated_at,
       row.id,
       bible.id,

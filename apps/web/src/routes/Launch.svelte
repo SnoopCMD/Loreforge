@@ -4,7 +4,9 @@
     ApiError,
     createSession,
     getBible,
+    getCodex,
     listCharacters,
+    type CodexEntry,
     type CharacterCard,
     type SessionFormat,
   } from "../lib/api";
@@ -16,7 +18,23 @@
   // Lancer une partie solo dans un univers : un personnage (ou aucun), un
   // format, et c'est parti. La création de personnage reste dans l'interface
   // actuelle pour l'instant.
-  let { id }: { id: string } = $props();
+  let { id, opening = null }: { id: string; opening?: string | null } = $props();
+
+  // « Jouer ici » (R5) : le lieu ou la quête où la partie s'ouvre.
+  let start = $state<CodexEntry | null>(null);
+  let dropped = $state(false);
+  const startId = $derived(dropped ? null : opening);
+  $effect(() => {
+    const wanted = opening;
+    if (!wanted) return;
+    void getCodex(id)
+      .then((c) => (start = c.entries.find((e) => e.id === wanted) ?? null))
+      .catch(() => {});
+  });
+  function dropStart() {
+    dropped = true;
+    history.replaceState(null, "", `#/univers/${id}/jouer`);
+  }
 
   let title = $state("");
   let characters = $state<CharacterCard[] | null>(null);
@@ -57,7 +75,7 @@
     launching = true;
     message = null;
     try {
-      const { session_id } = await createSession(id, picked, format);
+      const { session_id } = await createSession(id, picked, format, startId);
       go(`/partie/${session_id}`);
     } catch (err) {
       message = err instanceof ApiError ? err.message : "Lancement impossible.";
@@ -70,6 +88,19 @@
   <a class="back" href={`#/univers/${id}`}><Icon name="arrow" size={16} /> {title || "Univers"}</a>
   <Eyebrow text="Nouvelle partie" />
   <h1>Qui entre en scène ?</h1>
+  {#if startId && start}
+    <div class="start" in:fly={{ y: -6, duration: 250 }}>
+      {#if start.image_url}<span class="start-art" style="background-image: url('{start.image_url}')"></span>{/if}
+      <div class="start-text">
+        <span class="start-label">{start.kind === "quest" ? "La partie s'engage sur la quête" : "La partie s'ouvre à"}</span>
+        <strong>{start.name}</strong>
+        {#if start.summary}<span class="start-sum">{start.summary}</span>{/if}
+      </div>
+      <button type="button" class="start-drop" onclick={dropStart} aria-label="Partir sans point de départ imposé">
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+  {/if}
 
   {#if loadError}
     <p class="msg">{loadError}</p>
@@ -128,6 +159,55 @@
 </div>
 
 <style>
+  .start {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-3);
+    padding: var(--lf-space-3);
+    border-radius: var(--lf-radius-md, 12px);
+    border: 1px solid var(--lf-border);
+    background: var(--lf-surface);
+  }
+  .start-art {
+    flex: none;
+    width: 56px;
+    height: 56px;
+    border-radius: var(--lf-radius-sm, 8px);
+    background-size: cover;
+    background-position: center;
+  }
+  .start-text {
+    display: grid;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .start-label {
+    font-size: var(--lf-text-xs);
+    color: var(--lf-text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .start-sum {
+    font-size: var(--lf-text-sm);
+    color: var(--lf-text-dim);
+  }
+  .start-drop {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--lf-text-dim);
+    cursor: pointer;
+  }
+  .start-drop:hover {
+    color: var(--lf-text);
+    background: var(--lf-bg);
+  }
   .launch {
     display: grid;
     gap: var(--lf-space-4);

@@ -9,6 +9,8 @@ import {
   getSessionState,
   rollDice,
   type CodexEntry,
+  type CodexLink,
+  type WorldMap,
   type RollRequest,
   type RollResult,
   type SceneView,
@@ -61,6 +63,9 @@ export class Game {
   skills = $state<SkillEntry[]>([]);
 
   codex = $state<Map<string, CodexEntry>>(new Map());
+  /** Carte de l'univers (R5) et liens du codex, pour les routes entre lieux. */
+  worldMap = $state<WorldMap | null>(null);
+  codexLinks = $state<CodexLink[]>([]);
   themeVars = $state<Record<string, string>>({});
 
   constructor(id: string) {
@@ -76,7 +81,11 @@ export class Game {
         .then((p) => (this.themeVars = universeThemeVars(p as Palette | null)))
         .catch(() => {});
       void getCodex(state.bible_id)
-        .then((c) => (this.codex = new Map(c.entries.map((e) => [e.id, e]))))
+        .then((c) => {
+          this.codex = new Map(c.entries.map((e) => [e.id, e]));
+          this.worldMap = c.map ?? null;
+          this.codexLinks = c.links;
+        })
         .catch(() => {});
     } catch (err) {
       this.loadError =

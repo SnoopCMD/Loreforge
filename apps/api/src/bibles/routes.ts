@@ -294,6 +294,10 @@ bibles.delete("/:id", async (c) => {
   )
     .bind(id)
     .all<{ image_r2_key: string }>();
+  const codexMap = await c.env.DB.prepare(`SELECT r2_key FROM codex_maps WHERE bible_id = ?`)
+    .bind(id)
+    .first<{ r2_key: string }>();
+  if (codexMap) codexImages.push({ image_r2_key: codexMap.r2_key });
 
   // Sessions de la bible : leurs actes doivent partir avant elles
   // (session_acts référence game_sessions), et leurs récits audio avec.

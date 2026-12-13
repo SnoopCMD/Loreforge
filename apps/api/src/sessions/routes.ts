@@ -39,6 +39,7 @@ sessions.post("/", async (c) => {
     trame?: unknown;
     palette?: unknown;
     mode?: unknown;
+    opening?: unknown;
   };
   try {
     body = await c.req.json();
@@ -107,6 +108,21 @@ sessions.post("/", async (c) => {
     if (!character) return c.json({ error: "character_not_found" }, 404);
   }
 
+  // « Jouer ici » (R5) : un lieu ou une quête de SON codex.
+  let opening: { kind: "location" | "quest"; name: string; summary: string } | null = null;
+  if (body.opening !== undefined && body.opening !== null) {
+    const entryId = (body.opening as { entry_id?: unknown }).entry_id;
+    if (typeof entryId !== "string") return c.json({ error: "invalid_opening" }, 400);
+    const entry = await c.env.DB.prepare(
+      `SELECT kind, name, summary FROM codex_entries
+       WHERE id = ? AND bible_id = ? AND kind IN ('location', 'quest')`,
+    )
+      .bind(entryId, bible.id)
+      .first<{ kind: "location" | "quest"; name: string; summary: string }>();
+    if (!entry) return c.json({ error: "opening_not_found" }, 404);
+    opening = { kind: entry.kind, name: entry.name, summary: entry.summary.slice(0, 300) };
+  }
+
   const doId = c.env.GAME_SESSIONS.newUniqueId();
   const sessionId = doId.toString();
   const now = Date.now();
@@ -151,6 +167,7 @@ sessions.post("/", async (c) => {
       format: body.format,
       trame,
       mode,
+      opening,
     }),
   });
   if (!res.ok) {

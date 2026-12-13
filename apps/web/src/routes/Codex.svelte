@@ -14,6 +14,7 @@
     type CodexLink,
   } from "../lib/api";
   import EntrySheet from "../lib/codex/EntrySheet.svelte";
+  import MapEditor from "../lib/codex/MapEditor.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -38,6 +39,14 @@
     }
   }
   void load();
+
+  // ── Volet : les fiches, ou la carte du monde (R5) ──
+  let view = $state<"cards" | "map">(location.hash.endsWith("/carte") ? "map" : "cards");
+  function setView(v: "cards" | "map") {
+    view = v;
+    // Garde le volet au rechargement, sans empiler d'historique.
+    history.replaceState(null, "", `#/univers/${id}${v === "map" ? "/codex/carte" : ""}`);
+  }
 
   // ── Filtres ──
   let kindFilter = $state<CodexKind | "all" | "draft">("all");
@@ -227,6 +236,27 @@
       </section>
     {/if}
 
+    <div class="views" role="tablist" aria-label="Volet de l'atelier">
+      <button role="tab" aria-selected={view === "cards"} class:on={view === "cards"} onclick={() => setView("cards")}>
+        <Icon name="library" size={16} /> Fiches
+      </button>
+      <button role="tab" aria-selected={view === "map"} class:on={view === "map"} onclick={() => setView("map")}>
+        <Icon name="map" size={16} /> Carte
+        {#if !codex.map}<span class="new">nouveau</span>{/if}
+      </button>
+    </div>
+
+    {#if view === "map"}
+      <MapEditor
+        bibleId={id}
+        map={codex.map}
+        {entries}
+        links={codex.links}
+        onmap={(m) => codex && (codex.map = m)}
+        onsaved={replaceEntry}
+        onselect={(eid) => (selectedId = eid)}
+      />
+    {:else}
     <div class="toolbar">
       <div class="filters" role="tablist" aria-label="Filtrer par type">
         <button role="tab" aria-selected={kindFilter === "all"} class:on={kindFilter === "all"} onclick={() => (kindFilter = "all")}>
@@ -306,6 +336,7 @@
         </li>
       {/each}
     </ul>
+    {/if}
   {/if}
 </div>
 
@@ -325,6 +356,40 @@
 {/if}
 
 <style>
+  .views {
+    display: inline-flex;
+    gap: 4px;
+    padding: 4px;
+    margin-top: var(--lf-space-4);
+    border: 1px solid var(--lf-border);
+    border-radius: 999px;
+    background: var(--lf-surface);
+  }
+  .views button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--lf-text-dim);
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    cursor: pointer;
+  }
+  .views button.on {
+    color: var(--lf-text);
+    background: var(--lf-bg);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  }
+  .views .new {
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: var(--lf-text-xs);
+    color: var(--lf-bg);
+    background: var(--lf-accent, #c9a45c);
+  }
   .codex {
     min-width: 0;
     max-width: 1200px;

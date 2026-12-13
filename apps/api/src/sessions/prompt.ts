@@ -604,9 +604,30 @@ export function buildTurnMessage(
 }
 
 /** Premier message utilisateur : réponses de mise en place + scène 1. */
+/** « Jouer ici » (R5) : un lieu ou une quête du codex où ouvrir la partie. */
+export interface Opening {
+  kind: "location" | "quest";
+  name: string;
+  summary: string;
+}
+
+function openingLine(opening: Opening): string {
+  const about = opening.summary ? ` (${opening.summary})` : "";
+  return opening.kind === "location"
+    ? `
+
+OUVERTURE IMPOSÉE : la scène 1 se passe à « ${opening.name} »${about}. Le
+personnage y est déjà, ou y arrive dès les premières lignes.`
+    : `
+
+OUVERTURE IMPOSÉE : la partie s'engage sur la quête « ${opening.name} »${about}.
+Ouvre la scène 1 sur son amorce et déclare-la dans patch.quests (active).`;
+}
+
 export function buildSetupMessage(
   questions: string[],
   answers: string[],
+  opening?: Opening | null,
 ): string {
   const qa = questions
     .map((q, i) => {
@@ -622,7 +643,7 @@ la fiction et passent dans patch.inventions, jamais dans un exposé (« Je
 décide que… »). Le joueur ne voit rien de cette mise en place.
 
 Ouvre la scène 1 : pose le décor, introduis le personnage joueur, puis
-termine par scene_update, comme à chaque tour.`;
+termine par scene_update, comme à chaque tour.${opening ? openingLine(opening) : ""}`;
 }
 
 // ── Garde-fou de fin de tour (§7) ─────────────────────────────────────────
