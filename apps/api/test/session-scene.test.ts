@@ -16,7 +16,7 @@ import {
   mockAnthropicText,
   unmockedAnthropicCalls,
 } from "./anthropic-mock";
-import { normalizeScene, renderChoices, sceneEvents, sceneIsOpen } from "../src/sessions/scene";
+import { normalizeScene, renderChoices, repairJson, SCENE_TOOL, sceneEvents, sceneIsOpen } from "../src/sessions/scene";
 import { assembleMessages, type HistoryTurn } from "../src/sessions/history";
 
 const BASE = "http://loreforge.test";
@@ -129,6 +129,39 @@ describe("scene_update — lecture et traduction", () => {
         ),
       ),
     ).toBe(true);
+  });
+});
+
+describe("scene_update tronquée", () => {
+  const full = JSON.stringify({
+    choices: [{ character: "", options: ["J'interroge Maëlle", "Je traverse"] }],
+    roll: [],
+    patch: { souffle: [], skills: [], facts: ["Le gué est gardé."], inventions: [], turn_mode: "unchanged", turn_order: [], scene_break: false },
+    location: "Le Gué gris",
+    present: ["Maëlle Varn"],
+    hotspots: [{ label: "Parler à Maëlle", kind: "talk", target: "Maëlle Varn" }],
+  });
+
+  it("place les options et le jet en tête du schéma", () => {
+    const required = (SCENE_TOOL.input_schema as { required: string[] }).required;
+    expect(required.slice(0, 2)).toEqual(["choices", "roll"]);
+    expect(Object.keys(SCENE_TOOL.input_schema.properties as object).slice(0, 2)).toEqual(["choices", "roll"]);
+  });
+
+  it("récupère les options quelle que soit la coupure après elles", () => {
+    const after = full.indexOf('"roll"');
+    for (let cut = after; cut < full.length; cut += 7) {
+      const repaired = repairJson(full.slice(0, cut));
+      expect(repaired, `coupure à ${cut}`).not.toBeNull();
+      expect(normalizeScene(repaired).choices[0].options).toEqual(["J'interroge Maëlle", "Je traverse"]);
+    }
+  });
+
+  it("ferme une chaîne coupée, y compris juste après un antislash", () => {
+    expect(repairJson('{"location":"Le Gu')).toEqual({ location: "Le Gu" });
+    expect(repairJson('{"location":"a\\')).toEqual({ location: "a" });
+    expect(repairJson('{"a":1,"b"')).toEqual({ a: 1 });
+    expect(repairJson("")).toBeNull();
   });
 });
 
@@ -287,6 +320,21 @@ describe("MJ v2 — un tour clos par scene_update", () => {
 
     const state2 = (await (await SELF.fetch(`${BASE}/api/sessions/${id}/state`, { headers: { cookie } })).json()) as PublicState;
     expect(state2.pending_roll).toMatchObject({ reason: "traverser le courant", difficulty: "hard" });
+    expect(unmockedAnthropicCalls()).toBe(avant);
+  });
+
+  it("garde les options d'une scène coupée par le plafond, sans relance", async () => {
+    const { cookie, id } = await soloSession("scene-coupee@example.com");
+    const avant = unmockedAnthropicCalls();
+    // Dans l'ordre où le modèle l'écrit (celui du schéma) : options d'abord.
+    const { choices, roll, patch, location, present, hotspots } = scene();
+    const json = JSON.stringify({ choices, roll, patch, location, present, hotspots });
+    // Le flux s'arrête au milieu des hotspots : les options sont déjà passées.
+    const cut = json.slice(0, json.indexOf('"hotspots"') + 30);
+    mockAnthropicScene(["La brume se lève."], JSON.parse(JSON.stringify({})), { id: "toolu_cut", raw: cut });
+    const sse = await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    expect(sse).toContain("- J'interroge Maëlle");
+    expect(sse).toContain("event: scene\n");
     expect(unmockedAnthropicCalls()).toBe(avant);
   });
 

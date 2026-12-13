@@ -213,15 +213,15 @@ function sseResponse(deltas: string[]): Response {
 export function mockAnthropicScene(
   deltas: string[],
   scene: unknown,
-  opts: { id?: string; chunks?: number } = {},
+  /** raw : JSON brut à streamer tel quel (ex. tronqué par le plafond). */
+  opts: { id?: string; chunks?: number; raw?: string } = {},
 ): void {
-  queue.push(() => sceneSseResponse(deltas, scene, opts.id ?? "toolu_test", opts.chunks ?? 3));
+  queue.push(() => sceneSseResponse(deltas, opts.raw ?? JSON.stringify(scene), opts.id ?? "toolu_test", opts.chunks ?? 3));
 }
 
-function sceneSseResponse(deltas: string[], scene: unknown, id: string, chunks: number): Response {
+function sceneSseResponse(deltas: string[], json: string, id: string, chunks: number): Response {
   const ev = (type: string, data: unknown) =>
     `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
-  const json = JSON.stringify(scene);
   const size = Math.ceil(json.length / chunks);
   const parts: string[] = [];
   for (let i = 0; i < json.length; i += size) parts.push(json.slice(i, i + size));

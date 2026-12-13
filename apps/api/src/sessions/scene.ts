@@ -49,27 +49,11 @@ export const SCENE_TOOL: Anthropic.Tool = {
   input_schema: {
     type: "object",
     additionalProperties: false,
-    required: ["location", "present", "hotspots", "choices", "roll", "patch"],
+    // Ordre voulu : le modèle remplit les propriétés dans l'ordre du schéma.
+    // Si la sortie est coupée (plafond de tokens), ce sont alors le décor et
+    // les éléments cliquables qui manquent — jamais les options ni le jet.
+    required: ["choices", "roll", "patch", "location", "present", "hotspots"],
     properties: {
-      location: {
-        type: "string",
-        description: "Nom du lieu courant, tel qu'écrit dans le canon (ou nom inventé).",
-      },
-      present: { ...strList, description: "PNJ présents dans la scène, par leur nom." },
-      hotspots: {
-        type: "array",
-        description: "Éléments cliquables de la scène (PNJ, objets, sorties).",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          required: ["label", "kind", "target"],
-          properties: {
-            label: str,
-            kind: { type: "string", enum: [...HOTSPOT_KINDS] },
-            target: { type: "string", description: "Nom du PNJ, objet ou lieu visé ; vide sinon." },
-          },
-        },
-      },
       choices: {
         type: "array",
         description:
@@ -153,6 +137,25 @@ export const SCENE_TOOL: Anthropic.Tool = {
           turn_mode: { type: "string", enum: ["unchanged", "simultaneous", "sequential"] },
           turn_order: strList,
           scene_break: { type: "boolean" },
+        },
+      },
+      location: {
+        type: "string",
+        description: "Nom du lieu courant, tel qu'écrit dans le canon (ou nom inventé).",
+      },
+      present: { ...strList, description: "PNJ présents dans la scène, par leur nom." },
+      hotspots: {
+        type: "array",
+        description: "Éléments cliquables de la scène (PNJ, objets, sorties).",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["label", "kind", "target"],
+          properties: {
+            label: str,
+            kind: { type: "string", enum: [...HOTSPOT_KINDS] },
+            target: { type: "string", description: "Nom du PNJ, objet ou lieu visé ; vide sinon." },
+          },
         },
       },
     },
@@ -328,4 +331,48 @@ export function renderChoices(choices: ChoiceGroup[]): string {
 /** La scène propose-t-elle une suite au joueur (options ou jet) ? */
 export function sceneIsOpen(scene: Scene): boolean {
   return scene.roll !== null || scene.choices.some((g) => g.options.length >= 2);
+}
+
+/**
+ * Répare un JSON tronqué en fin de flux (plafond de tokens atteint) : ferme la
+ * chaîne et les structures ouvertes, en reculant d'un élément tant que ça ne
+ * suffit pas. Rend null si rien d'exploitable ne subsiste. Une scène à moitié
+ * écrite vaut mieux qu'aucune : avec le schéma ordonné, ses options sont en
+ * tête et presque toujours complètes.
+ */
+export function repairJson(partial: string): unknown | null {
+  let candidate = partial.trim();
+  for (let attempt = 0; attempt < 40 && candidate; attempt++) {
+    try {
+      return JSON.parse(closeJson(candidate));
+    } catch {
+      const cut = candidate.lastIndexOf(",");
+      if (cut <= 0) return null;
+      candidate = candidate.slice(0, cut);
+    }
+  }
+  return null;
+}
+
+function closeJson(text: string): string {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") stack.push("}");
+    else if (ch === "[") stack.push("]");
+    else if (ch === "}" || ch === "]") stack.pop();
+  }
+  let out = text;
+  // Coupé juste après un antislash : on le retire, il n'échappe plus rien.
+  if (inString) out = (escaped ? out.slice(0, -1) : out) + '"';
+  out = out.replace(/[\s,:]+$/, "");
+  return out + stack.reverse().join("");
 }

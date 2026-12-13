@@ -58,6 +58,7 @@ import { assembleMessages } from "./history";
 import {
   normalizeScene,
   renderChoices,
+  repairJson,
   SCENE_TOOL,
   SCENE_TOOL_NAME,
   sceneEvents,
@@ -2381,10 +2382,16 @@ export class GameSession extends DurableObject<Env> {
       if (sceneCall) {
         try {
           sceneInput = JSON.parse(sceneCall.json || "{}");
-          scene = normalizeScene(sceneInput);
         } catch (err) {
-          console.error(`[game-session] scene_update illisible ${meta.sessionId} :`, err);
+          // Coupée par le plafond : on garde ce qui est lisible (les options
+          // sont en tête du schéma) plutôt que de tout jeter.
+          sceneInput = repairJson(sceneCall.json);
+          console.error(
+            `[game-session] scene_update tronquée ${meta.sessionId} (${sceneInput ? "réparée" : "perdue"}) :`,
+            err,
+          );
         }
+        if (sceneInput) scene = normalizeScene(sceneInput);
       }
       // Ce que le joueur voit : la narration, puis les options en puces — le
       // format que l'ancien front sait lire, jusqu'à l'écran de scène (R3).

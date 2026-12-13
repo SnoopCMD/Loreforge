@@ -3797,6 +3797,17 @@ function startSessionScreen(id, { fresh = false } = {}) {
   $("session-bible").textContent = info ? info.title : "";
   $("mini-scene").textContent = info ? info.title : "Session";
   renderActionChips(null);
+  // État de la session précédente : il ne doit pas survivre au changement de
+  // session sans rechargement (fiche, faits et compétences d'une autre partie
+  // s'affichaient dans le panneau d'une partie toute neuve).
+  S.facts = [];
+  S.skills = [];
+  S.souffle = S.souffleMax || 3;
+  S.pendingRoll = null;
+  S.lastRoll = null;
+  S.turnCount = 0;
+  S.character = null;
+  if (fresh) loadFreshCharacter(id);
   showSceneOverlay(fresh ? "Scène 1" : info ? info.title : "La session reprend");
   updateRail();
   lockInput(true);
@@ -3826,6 +3837,16 @@ function startSessionScreen(id, { fresh = false } = {}) {
   // Ambiance : le bouton n'apparaît que si la bible propose des palettes.
   $("palette-toggle").classList.add("hidden");
   loadSessionPalette(id);
+}
+
+/** Session neuve : seule la fiche est à lire, le reste arrive avec la scène 1. */
+async function loadFreshCharacter(sessionId) {
+  const res = await api("/sessions/" + sessionId + "/state");
+  if (!res.ok || S.id !== sessionId) return;
+  const state = await res.json();
+  S.character = state.character;
+  S.souffleMax = state.souffle_max || S.souffleMax || 3;
+  updateRail();
 }
 
 async function loadSessionPalette(sessionId) {
