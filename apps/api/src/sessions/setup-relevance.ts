@@ -12,7 +12,7 @@ import { AXES, type Axis, type RichnessGap } from "../richness/logic";
 import { MAX_SETUP_QUESTIONS } from "./prompt";
 
 /** En dessous, la lacune ne sera probablement pas croisée : on ne la pose pas. */
-export const RELEVANCE_THRESHOLD = 6;
+export const RELEVANCE_THRESHOLD = 7;
 /** Lacunes soumises au scoring : au-delà, le coût dépasse l'utilité. */
 export const MAX_SCORED_GAPS = 24;
 
@@ -46,6 +46,14 @@ function gapId(index: number): string {
 
 export const RELEVANCE_SYSTEM_PROMPT = `Tu tries des zones floues de bible d'univers pour une partie de jeu de rôle qui va démarrer. Tu ne rédiges pas de fiction : tu estimes ce que le MJ devra trancher pendant CETTE session.
 
+- LE CRITÈRE : la lacune touche-t-elle le PERSONNAGE JOUÉ lui-même — sa
+  nature, ses pouvoirs, son compagnon, ses allégeances, son lieu de vie, ses
+  proches — ou le fil rouge posé ? Si non, score bas (3 au plus).
+- Une lacune sur l'arc, la quête ou le contrat d'un AUTRE personnage de la
+  bible reste basse, même si ce personnage est central dans l'univers : ce
+  n'est pas lui que le joueur incarne. Seule exception : le fil rouge le nomme.
+- Sans fil rouge, ne suppose pas que la partie suivra l'intrigue principale de
+  la bible : elle part du personnage joué.
 - Une lacune sur une faction que le personnage ne croisera pas, ou sur une
   mécanique qui ne s'appliquera pas à son type de pouvoir, obtient un score bas
   même si l'axe est globalement faible dans la bible.

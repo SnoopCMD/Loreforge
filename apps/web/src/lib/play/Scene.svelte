@@ -1,8 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { fade, fly } from "svelte/transition";
-  import type { Hotspot } from "../api";
-  import Icon, { type IconName } from "../ui/Icon.svelte";
+  import Icon from "../ui/Icon.svelte";
   import Dice from "./Dice.svelte";
   import type { Game } from "./game.svelte";
   import { BONUS_LABEL, DIFFICULTY_LABEL, poolSize, STANCE_LABEL, THRESHOLD } from "./rules";
@@ -16,24 +15,19 @@
   const scene = $derived(game.scene);
   const locationEntry = $derived(game.entry(scene?.refs?.location?.id));
   const backdrop = $derived(locationEntry?.image_url ?? null);
+  // Un PNJ à qui parler se touche sur son portrait (hotspot « talk ») : pas
+  // une option de plus dans la liste.
   const cast = $derived(
     (scene?.refs?.present ?? scene?.present.map((name) => ({ name, id: null, kind: null })) ?? []).map((ref) => ({
       ...ref,
       entry: game.entry(ref.id),
+      talk: scene?.hotspots.find((h) => h.kind === "talk" && h.target?.trim().toLowerCase() === ref.name.trim().toLowerCase()) ?? null,
     })),
   );
   const options = $derived(scene?.choices.flatMap((g) => g.options) ?? []);
-  const hotspots = $derived(scene?.hotspots ?? []);
   const roll = $derived(game.pendingRoll);
   const canAct = $derived(!game.busy && !roll && !game.rolling);
 
-  const HOTSPOT_ICON: Record<Hotspot["kind"], IconName> = {
-    talk: "user",
-    inspect: "search",
-    travel: "map",
-    use: "gem",
-    other: "sparkle",
-  };
 
   // Initiales : « Maëlle Varn » → MV. Une simple description (« Un colporteur »,
   // « Le garde ») n'a qu'une majuscule, celle de l'article : on prend alors
@@ -116,16 +110,28 @@
       <ul class="cast" aria-label="Présents">
         {#each cast as person (person.name)}
           <li class="person" in:fly={{ y: 16, duration: 360 }}>
-            <span class="portrait" class:known={person.entry}>
+            <button
+              type="button"
+              class="portrait"
+              class:known={person.entry}
+              class:talk={person.talk && canAct}
+              disabled={!person.talk || !canAct}
+              aria-label={person.talk ? person.talk.label : person.name}
+              onclick={() => person.talk && game.act(person.talk.label)}
+            >
               {#if person.entry?.image_url}
                 <img src={person.entry.image_url} alt="" />
               {:else}
                 <span class="monogram">{initials(person.name)}</span>
               {/if}
-            </span>
+              {#if person.talk && canAct}<span class="speak"><Icon name="user" size={13} /></span>{/if}
+            </button>
             <span class="name">{person.name}</span>
             {#if person.entry?.summary}
-              <span class="card" role="tooltip">{person.entry.summary}</span>
+              <span class="card" role="tooltip">
+              {person.entry.summary}
+              {#if person.talk && canAct}<em>{person.talk.label}</em>{/if}
+            </span>
             {/if}
           </li>
         {/each}
@@ -190,16 +196,6 @@
               </li>
             {/each}
           </ol>
-        {/if}
-        {#if hotspots.length && canAct}
-          <div class="hotspots" in:fade={{ delay: 200 }}>
-            {#each hotspots as spot (spot.label)}
-              <button type="button" onclick={() => game.act(spot.label)}>
-                <Icon name={HOTSPOT_ICON[spot.kind] ?? "sparkle"} size={15} />
-                {spot.label}
-              </button>
-            {/each}
-          </div>
         {/if}
         <form class="free" onsubmit={submitDraft}>
           <input
@@ -374,8 +370,13 @@
     width: 6.5rem;
   }
   .portrait {
+    position: relative;
     display: grid;
     place-items: center;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    cursor: default;
     width: 5.5rem;
     height: 5.5rem;
     overflow: hidden;
@@ -386,6 +387,38 @@
   }
   .portrait.known {
     border-color: var(--lf-accent);
+  }
+  .portrait:disabled {
+    opacity: 1;
+  }
+  .portrait.talk {
+    cursor: pointer;
+    transition:
+      transform var(--lf-dur) var(--lf-ease),
+      box-shadow var(--lf-dur) var(--lf-ease);
+  }
+  .portrait.talk:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 0 0 3px var(--lf-accent-soft), var(--lf-shadow-lg);
+  }
+  .speak {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: var(--lf-accent);
+    color: var(--lf-on-accent);
+  }
+  .card em {
+    display: block;
+    margin-top: var(--lf-space-2);
+    color: var(--lf-accent);
+    font-style: normal;
+    font-weight: 600;
   }
   .portrait img {
     width: 100%;
@@ -552,33 +585,6 @@
     font-family: var(--lf-font-label);
     font-weight: 700;
     color: var(--lf-accent);
-  }
-  .hotspots {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--lf-space-2);
-  }
-  .hotspots button {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0.35rem 0.75rem;
-    border: 1px solid var(--lf-border);
-    border-radius: var(--lf-radius-pill);
-    background: transparent;
-    color: var(--lf-text-dim);
-    font-family: var(--lf-font-label);
-    font-size: var(--lf-text-sm);
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    cursor: pointer;
-    transition:
-      color var(--lf-dur-fast) var(--lf-ease),
-      border-color var(--lf-dur-fast) var(--lf-ease);
-  }
-  .hotspots button:hover {
-    color: var(--lf-live);
-    border-color: var(--lf-live);
   }
   .free {
     display: flex;

@@ -175,6 +175,8 @@ describe("codex — dans la partie", () => {
     // La reprise retrouve la scène, et le récit sans les options en puces.
     expect(state.scene.choices[0].options).toEqual(["J'appelle la passeuse", "J'attends"]);
     expect(state.scene.refs).toBeTruthy();
+    // La consigne de mise en place n'est pas une action du joueur.
+    expect(state.log.find((e) => e.role === "player")?.text).toBe("");
     const gm = state.log.find((e) => e.role === "gm")!;
     expect(gm.text).toContain("- J'appelle la passeuse");
     expect(gm.narration).toBe("La brume couvre le gué.");

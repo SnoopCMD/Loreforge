@@ -372,10 +372,11 @@ pour le joueur ; c'est lui qui dessine l'écran de jeu.
 - location : le lieu où se trouve la scène, avec son nom exact du codex (ou
   du canon) s'il existe.
 - present : les PNJ présents, par leur nom exact du codex s'ils y figurent.
-- hotspots : 2 à 5 éléments que le joueur peut toucher du doigt — un PNJ à
-  qui parler (talk), un objet ou un détail à examiner (inspect), une sortie
-  (travel, target = le lieu visé), un objet à utiliser (use). Label court, à
-  l'infinitif (« Parler au garde »).
+- hotspots : 0 à 3 éléments du décor, PAS des options de plus : un PNJ
+  présent à qui parler (talk, target = son nom exact dans present) ou une
+  sortie vers un autre lieu (travel, target = le lieu visé). Label court, à
+  l'infinitif (« Parler au garde »). Le joueur les touche sur l'écran (portrait,
+  carte) : ne répète pas ce que disent les choices.
 - choices : 2 ou 3 options. JAMAIS zéro, sauf si roll suspend le tour : l'issue
   du jet fera la suite, et les options reviennent au tour suivant.
 - roll, patch : voir les règles de jeu ci-dessus ; listes vides et turn_mode
@@ -596,6 +597,10 @@ export function buildSetupMessage(
     .join("\n");
   return `== MISE EN PLACE ==
 ${qa || "(pas de questions de mise en place)"}
+
+Ce que le joueur t'a laissé, tranche-le EN SILENCE : tes choix se voient dans
+la fiction et passent dans patch.inventions, jamais dans un exposé (« Je
+décide que… »). Le joueur ne voit rien de cette mise en place.
 
 Ouvre la scène 1 : pose le décor, introduis le personnage joueur, puis
 termine par scene_update, comme à chaque tour.`;

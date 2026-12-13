@@ -194,7 +194,10 @@ const MAX_RELANCE_TOKENS = 256;
 export const LORE_MODEL = "claude-haiku-5-5";
 const MAX_LORE_TOKENS = 1500;
 // Tri des zones floues avant la mise en place : un verdict chiffré, pas de prose.
-export const SETUP_RELEVANCE_MODEL = "claude-haiku-5-5";
+// Une fois par partie, et c'est elle qui décide des questions posées à
+// l'auteur : Haiku en effort bas posait des lacunes hors sujet (prod, R3).
+export const SETUP_RELEVANCE_MODEL = "claude-sonnet-5";
+const SETUP_RELEVANCE_EFFORT = "medium" as const;
 // Réflexion comprise (voir MAX_NARRATION_TOKENS) : à 1 500, la réponse JSON
 // arrivait vide et le tri retombait sur les mots-clés.
 const MAX_RELEVANCE_TOKENS = 4000;
@@ -1440,7 +1443,9 @@ export class GameSession extends DurableObject<Env> {
         text:
           t.role === "assistant"
             ? stripGmTags(t.text).trim()
-            : t.text.replace(/^\[Jet [^\]]*\]\s*/, ""),
+            : t.text.startsWith("== MISE EN PLACE ==")
+              ? "" // consigne interne de la scène 1, pas une action du joueur
+              : t.text.replace(/^\[Jet [^\]]*\]\s*/, ""),
         // Le récit seul, sans les options en puces ajoutées pour l'ancien
         // front : l'écran de scène les affiche en boutons (R3).
         ...(t.role === "assistant" && t.model_text !== undefined
@@ -2791,7 +2796,7 @@ export class GameSession extends DurableObject<Env> {
         max_tokens: MAX_RELEVANCE_TOKENS,
         system: RELEVANCE_SYSTEM_PROMPT,
         output_config: {
-          effort: SIDE_EFFORT,
+          effort: SETUP_RELEVANCE_EFFORT,
           format: { type: "json_schema", schema: RELEVANCE_OUTPUT_SCHEMA },
         },
         messages: [
@@ -2802,7 +2807,13 @@ export class GameSession extends DurableObject<Env> {
         .filter((b) => b.type === "text")
         .map((b) => b.text)
         .join("");
-      return selectRelevantGaps(parseRelevance(JSON.parse(text), candidates));
+      const verdict = parseRelevance(JSON.parse(text), candidates);
+      // Le tri se juge sur pièce : notes et raisons, pour l'auteur et pour nous.
+      console.log(`[game-session] zones floues ${meta.sessionId} :`, {
+        notes: verdict.scored.map((s) => `${s.relevance} ${s.gap.axis} — ${s.why}`),
+        ad_hoc: Boolean(verdict.adHoc),
+      });
+      return selectRelevantGaps(verdict);
     } catch (err) {
       // Repli hors ligne : le tri par mots-clés, qui ne rend que les lacunes
       // que le contexte touche vraiment (souvent aucune) — jamais un lot de
