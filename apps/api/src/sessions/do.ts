@@ -111,8 +111,11 @@ import {
 } from "./setup-relevance";
 
 export const NARRATION_MODEL = "claude-sonnet-5";
-// La narration plus l'appel scene_update qui la clôt (~300-600 tokens).
-const MAX_NARRATION_TOKENS = 3072;
+// Plafond de SORTIE, réflexion comprise : le modèle de narration réfléchit
+// avant d'écrire (thinking adaptatif par défaut), puis narre, puis clôt par
+// scene_update (~300-600 tokens). À 3 072, réflexion + récit + scène
+// débordaient : la scène arrivait tronquée. On ne paie que ce qui est produit.
+const MAX_NARRATION_TOKENS = 8192;
 const MAX_PLAYER_INPUT_CHARS = 4000;
 const MAX_ANSWERS = 10;
 /** Fil rouge de session : une intention, pas un synopsis. */
@@ -176,7 +179,9 @@ export const LORE_MODEL = "claude-sonnet-5";
 const MAX_LORE_TOKENS = 400;
 // Tri des zones floues avant la mise en place : un verdict chiffré, pas de prose.
 export const SETUP_RELEVANCE_MODEL = "claude-sonnet-5";
-const MAX_RELEVANCE_TOKENS = 1500;
+// Réflexion comprise (voir MAX_NARRATION_TOKENS) : à 1 500, la réponse JSON
+// arrivait vide et le tri retombait sur les mots-clés.
+const MAX_RELEVANCE_TOKENS = 4000;
 // Vérification des bonus de dés juste avant le jet : deux verdicts, pas plus.
 export const ROLL_AUDIT_MODEL = "claude-sonnet-5";
 const MAX_ROLL_AUDIT_TOKENS = 300;
@@ -2328,6 +2333,7 @@ export class GameSession extends DurableObject<Env> {
 
       // L'appel scene_update arrive en fin de tour, en fragments JSON.
       let sceneCall: { id: string; json: string } | null = null;
+      let stopReason: string | null = null;
       for await (const event of stream) {
         if (
           event.type === "content_block_delta" &&
@@ -2350,6 +2356,18 @@ export class GameSession extends DurableObject<Env> {
         } else if (event.type === "message_start") {
           // Le coût du préfixe se lit ici, et nulle part ailleurs.
           this.logUsage("narration", meta.sessionId, event.message.usage);
+        } else if (event.type === "message_delta") {
+          // La sortie réelle (réflexion comprise) et la raison de l'arrêt :
+          // c'est ce qui dit si une scène tronquée vient du plafond.
+          stopReason = event.delta.stop_reason;
+          console.log(
+            `[game-session] fin de narration ${meta.sessionId} :`,
+            JSON.stringify({
+              stop_reason: stopReason,
+              output: event.usage.output_tokens,
+              scene: sceneCall !== null,
+            }),
+          );
         }
       }
       await handle(parser.flush());
