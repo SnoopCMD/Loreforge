@@ -38,7 +38,7 @@
         <li>
           <a
             class="nav"
-            class:active={item.path !== undefined && route.path === item.path}
+            class:active={item.path !== undefined && (route.path === item.path || (item.path === "/bibliotheque" && route.path.startsWith("/univers/")))}
             href={item.path !== undefined ? `#${item.path}` : item.href}
             aria-current={item.path === route.path ? "page" : undefined}
           >

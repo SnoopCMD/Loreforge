@@ -7,10 +7,14 @@
   import SignIn from "./routes/SignIn.svelte";
   import Home from "./routes/Home.svelte";
   import Library from "./routes/Library.svelte";
+  import Codex from "./routes/Codex.svelte";
   import DesignSystem from "./routes/DesignSystem.svelte";
 
   // Écrans publics (sans compte) et écrans connectés (dans la coque).
   const PUBLIC = new Set(["/", "/connexion", "/design"]);
+
+  // #/univers/:id → atelier de la bible (codex).
+  const universeId = $derived(route.path.match(/^\/univers\/([^/]+)$/)?.[1] ?? null);
 
   void refreshUser();
 
@@ -29,6 +33,8 @@
   <AppShell>
     {#if route.path === "/bibliotheque"}
       <Library />
+    {:else if universeId}
+      {#key universeId}<Codex id={universeId} />{/key}
     {:else if route.path === "/design"}
       <DesignSystem />
     {:else}

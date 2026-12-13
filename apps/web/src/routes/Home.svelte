@@ -120,7 +120,7 @@
       <div class="grid">
         {#each bibles.slice(0, 3) as bible, i (bible.id)}
           <div class="rise" style="--i: {i}">
-            <UniverseCard {bible} href={legacy(`/bible/${bible.id}`)} />
+            <UniverseCard {bible} href={`#/univers/${bible.id}`} />
           </div>
         {/each}
       </div>

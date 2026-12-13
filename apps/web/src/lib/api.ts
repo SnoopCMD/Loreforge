@@ -67,6 +67,17 @@ const MESSAGES: Record<string, string> = {
   invalid_docx: "Ce document Word est illisible.",
   docx_without_text: "Ce document Word ne contient pas de texte.",
   network: "Connexion impossible. Vérifiez votre réseau.",
+  invalid_kind: "Type d'entrée inconnu.",
+  invalid_name: "Le nom ne peut pas être vide.",
+  too_many_entries: "Le codex a atteint sa taille maximale.",
+  entry_not_found: "Cette entrée n'existe plus.",
+  link_exists: "Ce lien existe déjà.",
+  invalid_link: "Choisissez une autre entrée à relier.",
+  unsupported_type: "Image non prise en charge (PNG, JPEG, GIF ou WebP).",
+  image_too_large: "Image trop lourde (5 Mo maximum).",
+  ai_unavailable: "L'IA n'est pas disponible sur ce serveur.",
+  empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
+  extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
 };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -138,3 +149,92 @@ export const renameBible = (id: string, title: string) =>
 
 export const deleteBible = (id: string) =>
   request<{ ok: true }>(`/bibles/${id}`, { method: "DELETE" });
+
+// ── Codex (R1) ─────────────────────────────────────────────────────────────
+
+export type CodexKind = "location" | "character" | "faction" | "item" | "quest" | "concept" | "rule";
+
+export interface CodexField {
+  key: string;
+  label: string;
+  type: "text" | "list";
+  hint: string;
+}
+
+export interface CodexKindSpec {
+  kind: CodexKind;
+  label: string;
+  plural: string;
+  fields: CodexField[];
+}
+
+export interface CodexEntry {
+  id: string;
+  kind: CodexKind;
+  name: string;
+  aliases: string[];
+  summary: string;
+  body_md: string;
+  fields: Record<string, string | string[]>;
+  image_url: string | null;
+  status: "canon" | "draft";
+  source_section_id: string | null;
+  completeness: number;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CodexLink {
+  id: string;
+  from_id: string;
+  to_id: string;
+  relation: string;
+}
+
+export interface Codex {
+  kinds: CodexKindSpec[];
+  entries: CodexEntry[];
+  links: CodexLink[];
+}
+
+export type CodexEntryInput = Partial<
+  Pick<CodexEntry, "kind" | "name" | "aliases" | "summary" | "body_md" | "fields" | "status">
+>;
+
+export const getBible = (id: string) => request<{ id: string; title: string; status: string }>(`/bibles/${id}`);
+
+export const getCodex = (bibleId: string) => request<Codex>(`/bibles/${bibleId}/codex`);
+
+export const createEntry = async (bibleId: string, input: CodexEntryInput) =>
+  (await request<{ entry: CodexEntry }>(`/bibles/${bibleId}/codex`, json("POST", input))).entry;
+
+export const updateEntry = async (bibleId: string, id: string, input: CodexEntryInput) =>
+  (await request<{ entry: CodexEntry }>(`/bibles/${bibleId}/codex/${id}`, json("PATCH", input))).entry;
+
+export const deleteEntry = (bibleId: string, id: string) =>
+  request<{ ok: true }>(`/bibles/${bibleId}/codex/${id}`, { method: "DELETE" });
+
+export async function uploadEntryImage(bibleId: string, id: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return (await request<{ entry: CodexEntry }>(`/bibles/${bibleId}/codex/${id}/image`, { method: "PUT", body: form })).entry;
+}
+
+export const removeEntryImage = async (bibleId: string, id: string) =>
+  (await request<{ entry: CodexEntry }>(`/bibles/${bibleId}/codex/${id}/image`, { method: "DELETE" })).entry;
+
+export const createLink = async (bibleId: string, from_id: string, to_id: string, relation: string) =>
+  (await request<{ link: CodexLink }>(`/bibles/${bibleId}/codex/links`, json("POST", { from_id, to_id, relation }))).link;
+
+export const deleteLink = (bibleId: string, linkId: string) =>
+  request<{ ok: true }>(`/bibles/${bibleId}/codex/links/${linkId}`, { method: "DELETE" });
+
+export const extractCodex = (bibleId: string) =>
+  request<{ created: number; skipped: number; entries: CodexEntry[]; links: CodexLink[] }>(
+    `/bibles/${bibleId}/codex/extract`,
+    { method: "POST" },
+  );
+
+export const reviewDrafts = (bibleId: string, accept: string[] | "all", reject: string[] | "all") =>
+  request<{ accepted: number; rejected: number }>(`/bibles/${bibleId}/codex/review`, json("POST", { accept, reject }));

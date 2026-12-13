@@ -1,0 +1,783 @@
+<script lang="ts">
+  import { flip } from "svelte/animate";
+  import { fade, fly } from "svelte/transition";
+  import {
+    ApiError,
+    createEntry,
+    extractCodex,
+    getBible,
+    getCodex,
+    reviewDrafts,
+    type Codex,
+    type CodexEntry,
+    type CodexKind,
+    type CodexLink,
+  } from "../lib/api";
+  import EntrySheet from "../lib/codex/EntrySheet.svelte";
+  import { KIND_LOOK } from "../lib/codex/kinds";
+  import { legacy } from "../lib/router.svelte";
+  import Button from "../lib/ui/Button.svelte";
+  import Eyebrow from "../lib/ui/Eyebrow.svelte";
+  import Icon from "../lib/ui/Icon.svelte";
+
+  // Atelier d'un univers, volet Codex : les entrées typées de la bible,
+  // l'extraction assistée et sa validation en lot, la fiche de chaque entrée.
+  let { id }: { id: string } = $props();
+
+  let title = $state("");
+  let codex = $state<Codex | null>(null);
+  let loadError = $state<string | null>(null);
+
+  async function load() {
+    try {
+      const [bible, data] = await Promise.all([getBible(id), getCodex(id)]);
+      title = bible.title;
+      codex = data;
+    } catch (err) {
+      loadError = err instanceof ApiError && err.status === 404 ? "Cet univers est introuvable." : "Chargement impossible.";
+    }
+  }
+  void load();
+
+  // ── Filtres ──
+  let kindFilter = $state<CodexKind | "all" | "draft">("all");
+  let query = $state("");
+  const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+  const entries = $derived(codex?.entries ?? []);
+  const drafts = $derived(entries.filter((e) => e.status === "draft"));
+  const counts = $derived.by(() => {
+    const m = new Map<string, number>();
+    for (const e of entries) m.set(e.kind, (m.get(e.kind) ?? 0) + 1);
+    return m;
+  });
+  const visible = $derived(
+    entries
+      .filter((e) =>
+        kindFilter === "all" ? true : kindFilter === "draft" ? e.status === "draft" : e.kind === kindFilter,
+      )
+      .filter((e) => {
+        const q = norm(query.trim());
+        return !q || norm(e.name).includes(q) || e.aliases.some((a) => norm(a).includes(q)) || norm(e.summary).includes(q);
+      }),
+  );
+  const avgCompleteness = $derived(
+    entries.length ? Math.round((entries.reduce((s, e) => s + e.completeness, 0) / entries.length) * 100) : 0,
+  );
+
+  // ── Sélection ──
+  let selectedId = $state<string | null>(null);
+  const selected = $derived(entries.find((e) => e.id === selectedId) ?? null);
+
+  function replaceEntry(entry: CodexEntry) {
+    if (!codex) return;
+    codex.entries = codex.entries.map((e) => (e.id === entry.id ? entry : e));
+  }
+  function removeEntry(entryId: string) {
+    if (!codex) return;
+    codex.entries = codex.entries.filter((e) => e.id !== entryId);
+    codex.links = codex.links.filter((l) => l.from_id !== entryId && l.to_id !== entryId);
+    selectedId = null;
+  }
+  function setLinks(links: CodexLink[]) {
+    if (codex) codex.links = links;
+  }
+
+  // ── Création rapide ──
+  let newKind = $state<CodexKind>("character");
+  let newName = $state("");
+  let actionError = $state<string | null>(null);
+
+  async function quickAdd(e: SubmitEvent) {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name || !codex) return;
+    try {
+      const entry = await createEntry(id, { kind: newKind, name });
+      codex.entries = [...codex.entries, entry];
+      newName = "";
+      selectedId = entry.id;
+    } catch (err) {
+      actionError = err instanceof ApiError ? err.message : "Création impossible.";
+    }
+  }
+
+  // ── Extraction et validation ──
+  let extracting = $state(false);
+  let extractNote = $state<string | null>(null);
+
+  async function runExtract() {
+    if (!codex) return;
+    extracting = true;
+    actionError = null;
+    extractNote = null;
+    try {
+      const res = await extractCodex(id);
+      codex.entries = [...codex.entries, ...res.entries];
+      codex.links = [...codex.links, ...res.links];
+      extractNote =
+        res.created === 0
+          ? "Rien de nouveau : tout ce que la bible nomme est déjà au codex."
+          : `${res.created} entrée${res.created > 1 ? "s" : ""} proposée${res.created > 1 ? "s" : ""}${res.skipped ? ` · ${res.skipped} déjà connue${res.skipped > 1 ? "s" : ""}` : ""}.`;
+      if (res.created) kindFilter = "draft";
+    } catch (err) {
+      actionError = err instanceof ApiError ? err.message : "L'extraction a échoué.";
+    } finally {
+      extracting = false;
+    }
+  }
+
+  let confirmRejectAll = $state(false);
+
+  async function review(accept: string[] | "all", reject: string[] | "all") {
+    if (!codex) return;
+    try {
+      await reviewDrafts(id, accept, reject);
+      const draftIds = new Set(drafts.map((d) => d.id));
+      const acc = new Set(accept === "all" ? draftIds : accept);
+      const rej = new Set(reject === "all" ? draftIds : reject);
+      codex.entries = codex.entries
+        .filter((e) => !rej.has(e.id))
+        .map((e) => (acc.has(e.id) ? { ...e, status: "canon" as const } : e));
+      codex.links = codex.links.filter((l) => !rej.has(l.from_id) && !rej.has(l.to_id));
+      if (selectedId && rej.has(selectedId)) selectedId = null;
+      confirmRejectAll = false;
+      if (kindFilter === "draft" && !codex.entries.some((e) => e.status === "draft")) kindFilter = "all";
+    } catch (err) {
+      actionError = err instanceof ApiError ? err.message : "Validation impossible.";
+    }
+  }
+</script>
+
+<div class="codex">
+  <header class="head">
+    <a class="back" href="#/bibliotheque"><Icon name="arrow" size={16} /> Bibliothèque</a>
+    <Eyebrow text="Atelier · Codex" />
+    <h1>{title || "…"}</h1>
+    {#if codex && entries.length}
+      <p class="stats">
+        <span><strong>{entries.length}</strong> entrée{entries.length > 1 ? "s" : ""}</span>
+        <span><strong>{codex.links.length}</strong> lien{codex.links.length > 1 ? "s" : ""}</span>
+        <span>fiches remplies à <strong>{avgCompleteness} %</strong></span>
+      </p>
+    {/if}
+    <div class="head-actions">
+      <Button variant="secondary" href={legacy(`/bible/${id}`)}>Sections et analyse</Button>
+      <Button onclick={runExtract} disabled={extracting || !codex}>
+        <Icon name="wand" size={18} /> {extracting ? "Lecture de la bible…" : "Extraire de la bible"}
+      </Button>
+    </div>
+  </header>
+
+  {#if loadError}
+    <p class="error">{loadError}</p>
+  {:else if !codex}
+    <div class="grid">
+      {#each [0, 1, 2, 3, 4, 5] as i (i)}<div class="skeleton" aria-hidden="true"></div>{/each}
+    </div>
+  {:else}
+    {#if extracting}
+      <div class="band working" in:fade>
+        <span class="pulse" aria-hidden="true"></span>
+        <p>L'IA lit vos sections et repère lieux, personnages, factions, objets, quêtes… Cela prend de quelques secondes à une minute.</p>
+      </div>
+    {/if}
+
+    {#if drafts.length && !extracting}
+      <div class="band" in:fly={{ y: -8, duration: 300 }}>
+        <div>
+          <p class="band-title">{drafts.length} entrée{drafts.length > 1 ? "s" : ""} à valider</p>
+          <p class="band-text">{extractNote ?? "Proposées par l'extraction. Ouvrez-les pour corriger, ou tranchez en lot."}</p>
+        </div>
+        <div class="band-actions">
+          {#if confirmRejectAll}
+            <span class="band-confirm">Écarter les {drafts.length} ?</span>
+            <Button size="sm" variant="ghost" onclick={() => (confirmRejectAll = false)}>Non</Button>
+            <Button size="sm" variant="danger" onclick={() => review([], "all")}>Écarter</Button>
+          {:else}
+            <Button size="sm" variant="ghost" onclick={() => (kindFilter = "draft")}>Voir</Button>
+            <Button size="sm" variant="ghost" onclick={() => (confirmRejectAll = true)}>Tout écarter</Button>
+            <Button size="sm" onclick={() => review("all", [])}><Icon name="check" size={16} /> Tout valider</Button>
+          {/if}
+        </div>
+      </div>
+    {:else if extractNote && !extracting}
+      <p class="note" in:fade>{extractNote}</p>
+    {/if}
+
+    {#if actionError}<p class="error" role="alert">{actionError}</p>{/if}
+
+    {#if entries.length === 0 && !extracting}
+      <section class="empty" in:fade>
+        <div class="empty-glyphs" aria-hidden="true">
+          {#each Object.values(KIND_LOOK) as look, i (i)}
+            <span style="--tint: {look.tint}; --i: {i}"><Icon name={look.icon} size={22} /></span>
+          {/each}
+        </div>
+        <h2>Le codex de cet univers est vide.</h2>
+        <p>
+          Le codex range votre monde en fiches : lieux, personnages, factions, objets, quêtes, concepts et règles,
+          reliés entre eux. C'est ce qui donnera au jeu ses cartes, ses portraits et son journal.
+        </p>
+        <div class="empty-actions">
+          <Button size="lg" onclick={runExtract}><Icon name="wand" size={18} /> Extraire de la bible</Button>
+          <span class="or">ou créez une première fiche ci-dessous</span>
+        </div>
+      </section>
+    {/if}
+
+    <div class="toolbar">
+      <div class="filters" role="tablist" aria-label="Filtrer par type">
+        <button role="tab" aria-selected={kindFilter === "all"} class:on={kindFilter === "all"} onclick={() => (kindFilter = "all")}>
+          Tout <span class="count">{entries.length}</span>
+        </button>
+        {#if drafts.length}
+          <button role="tab" aria-selected={kindFilter === "draft"} class:on={kindFilter === "draft"} class="draft-tab" onclick={() => (kindFilter = "draft")}>
+            Brouillons <span class="count">{drafts.length}</span>
+          </button>
+        {/if}
+        {#each codex.kinds as k (k.kind)}
+          <button
+            role="tab"
+            aria-selected={kindFilter === k.kind}
+            class:on={kindFilter === k.kind}
+            style="--tint: {KIND_LOOK[k.kind].tint}"
+            onclick={() => (kindFilter = k.kind)}
+          >
+            <Icon name={KIND_LOOK[k.kind].icon} size={15} /> {k.plural}
+            {#if counts.get(k.kind)}<span class="count">{counts.get(k.kind)}</span>{/if}
+          </button>
+        {/each}
+      </div>
+      <label class="search">
+        <Icon name="search" size={17} />
+        <span class="visually-hidden">Rechercher</span>
+        <input type="search" placeholder="Chercher un nom…" bind:value={query} />
+      </label>
+    </div>
+
+    <form class="quick" onsubmit={quickAdd}>
+      <select bind:value={newKind} aria-label="Type de la nouvelle fiche">
+        {#each codex.kinds as k (k.kind)}<option value={k.kind}>{k.label}</option>{/each}
+      </select>
+      <input bind:value={newName} placeholder="Nom de la nouvelle fiche" maxlength={120} aria-label="Nom" />
+      <Button type="submit" variant="secondary" disabled={!newName.trim()}><Icon name="plus" size={17} /> Créer</Button>
+    </form>
+
+    {#if entries.length && visible.length === 0}
+      <p class="none">Aucune fiche ne correspond.</p>
+    {/if}
+
+    <ul class="grid">
+      {#each visible as entry, i (entry.id)}
+        {@const look = KIND_LOOK[entry.kind]}
+        <li
+          class="card"
+          class:draft={entry.status === "draft"}
+          class:selected={entry.id === selectedId}
+          style="--tint: {look.tint}"
+          animate:flip={{ duration: 320 }}
+          in:fly={{ y: 12, duration: 360, delay: Math.min(i, 12) * 30 }}
+          out:fade={{ duration: 150 }}
+        >
+          <button class="open" onclick={() => (selectedId = entry.id)} aria-label="Ouvrir {entry.name}"></button>
+          <div class="thumb">
+            {#if entry.image_url}
+              <img src={entry.image_url} alt="" loading="lazy" />
+            {:else}
+              <Icon name={look.icon} size={24} />
+            {/if}
+          </div>
+          <div class="text">
+            <p class="kind-label">{codex.kinds.find((k) => k.kind === entry.kind)?.label}{#if entry.status === "draft"} · <span class="draft-label">brouillon</span>{/if}</p>
+            <h3>{entry.name}</h3>
+            <p class="summary">{entry.summary || "Pas encore de résumé."}</p>
+            <div class="meter" title="Fiche remplie à {Math.round(entry.completeness * 100)} %">
+              <span style="width: {entry.completeness * 100}%"></span>
+            </div>
+          </div>
+          {#if entry.status === "draft"}
+            <div class="quick-review">
+              <button onclick={() => review([entry.id], [])} aria-label="Valider {entry.name}" title="Valider"><Icon name="check" size={16} /></button>
+              <button onclick={() => review([], [entry.id])} aria-label="Écarter {entry.name}" title="Écarter"><Icon name="close" size={16} /></button>
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</div>
+
+{#if selected && codex}
+  <EntrySheet
+    bibleId={id}
+    entry={selected}
+    kinds={codex.kinds}
+    {entries}
+    links={codex.links}
+    onsaved={replaceEntry}
+    ondeleted={removeEntry}
+    onlinks={setLinks}
+    onselect={(eid) => (selectedId = eid)}
+    onclose={() => (selectedId = null)}
+  />
+{/if}
+
+<style>
+  .codex {
+    min-width: 0;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: var(--lf-space-8) var(--lf-space-8) var(--lf-space-16);
+  }
+  .head {
+    display: grid;
+    gap: var(--lf-space-2);
+  }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: fit-content;
+    margin-bottom: var(--lf-space-3);
+    font-family: var(--lf-font-label);
+    font-weight: 600;
+    font-size: 1rem;
+    color: var(--lf-text-dim);
+    text-decoration: none;
+  }
+  .back :global(svg) {
+    transform: scaleX(-1);
+  }
+  .back:hover {
+    color: var(--lf-accent);
+  }
+  h1 {
+    font-family: var(--lf-font-display);
+    font-weight: 400;
+    font-size: var(--lf-text-3xl);
+    line-height: 1;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lf-space-5);
+    font-size: var(--lf-text-sm);
+    color: var(--lf-text-dim);
+  }
+  .stats strong {
+    font-family: var(--lf-font-label);
+    font-size: 1.15rem;
+    color: var(--lf-text);
+  }
+  .head-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lf-space-2);
+    margin-top: var(--lf-space-4);
+  }
+
+  .band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--lf-space-4);
+    margin-top: var(--lf-space-8);
+    padding: var(--lf-space-5) var(--lf-space-6);
+    background: var(--lf-ink);
+    color: var(--lf-on-ink);
+    border-radius: var(--lf-radius-lg);
+    border-left: 4px solid var(--lf-accent);
+  }
+  .band.working {
+    justify-content: flex-start;
+    border-left-color: var(--lf-live);
+  }
+  .band-title {
+    font-family: var(--lf-font-display);
+    font-size: 1.6rem;
+    line-height: 1.1;
+  }
+  .band-text,
+  .band.working p {
+    font-size: var(--lf-text-sm);
+    color: var(--lf-on-ink-dim);
+  }
+  .band-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lf-space-2);
+  }
+  .band-actions :global(.ghost) {
+    color: var(--lf-on-ink);
+  }
+  .band-actions :global(.ghost:hover) {
+    background: var(--lf-ink-raised);
+  }
+  .band-confirm {
+    font-size: var(--lf-text-sm);
+    color: #e7a58f;
+  }
+  .pulse {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    border-radius: 50%;
+    background: #7fc4bd;
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      transform: scale(1.6);
+      opacity: 0.4;
+    }
+  }
+  .note {
+    margin-top: var(--lf-space-6);
+    color: var(--lf-text-dim);
+  }
+
+  .empty {
+    display: grid;
+    justify-items: start;
+    gap: var(--lf-space-4);
+    margin-top: var(--lf-space-8);
+    padding: var(--lf-space-10);
+    background: var(--lf-ink);
+    color: var(--lf-on-ink);
+    border-radius: var(--lf-radius-xl);
+  }
+  .empty-glyphs {
+    display: flex;
+    gap: var(--lf-space-2);
+  }
+  .empty-glyphs span {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--lf-radius-md);
+    background: color-mix(in oklab, var(--tint), var(--lf-ink) 55%);
+    color: color-mix(in oklab, var(--tint), white 55%);
+    animation: lf-rise 500ms var(--lf-ease-out) both;
+    animation-delay: calc(var(--i) * 60ms);
+  }
+  .empty h2 {
+    font-family: var(--lf-font-display);
+    font-weight: 400;
+    font-size: var(--lf-text-2xl);
+    text-transform: uppercase;
+    line-height: 1;
+  }
+  .empty p {
+    max-width: 44rem;
+    font-family: var(--lf-font-story);
+    font-size: 1.1rem;
+    color: var(--lf-on-ink-dim);
+  }
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lf-space-4);
+    margin-top: var(--lf-space-2);
+  }
+  .or {
+    font-size: var(--lf-text-sm);
+    color: var(--lf-on-ink-dim);
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--lf-space-4);
+    margin-top: var(--lf-space-10);
+    padding-bottom: var(--lf-space-3);
+    border-bottom: 1px solid var(--lf-border);
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--lf-space-1);
+  }
+  .filters button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 2.1rem;
+    padding: 0 var(--lf-space-3);
+    border: 0;
+    border-radius: var(--lf-radius-sm);
+    background: none;
+    font-family: var(--lf-font-label);
+    font-weight: 600;
+    font-size: 1.02rem;
+    color: var(--lf-text-dim);
+    cursor: pointer;
+    transition: background var(--lf-dur-fast) var(--lf-ease);
+  }
+  .filters button :global(svg) {
+    color: var(--tint, currentColor);
+  }
+  .filters button:hover {
+    background: var(--lf-surface-sunken);
+    color: var(--lf-text);
+  }
+  .filters button.on {
+    background: var(--lf-ink);
+    color: var(--lf-on-ink);
+  }
+  .filters button.on :global(svg) {
+    color: color-mix(in oklab, var(--tint, white), white 40%);
+  }
+  .draft-tab {
+    color: var(--lf-accent) !important;
+  }
+  .draft-tab.on {
+    color: var(--lf-on-ink) !important;
+    background: var(--lf-accent) !important;
+  }
+  .count {
+    font-family: var(--lf-font-mono);
+    font-size: 0.72rem;
+    opacity: 0.7;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-2);
+    height: 2.4rem;
+    padding: 0 var(--lf-space-3);
+    background: var(--lf-surface-raised);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    color: var(--lf-text-faint);
+  }
+  .search:focus-within {
+    border-color: var(--lf-accent);
+  }
+  .search input {
+    width: 13rem;
+    border: 0;
+    background: none;
+    outline: none;
+    font-size: 16px;
+    color: var(--lf-text);
+  }
+
+  .quick {
+    display: grid;
+    grid-template-columns: auto minmax(0, 22rem) auto;
+    gap: var(--lf-space-2);
+    margin-top: var(--lf-space-4);
+  }
+  .quick select,
+  .quick input {
+    min-width: 0;
+    height: 2.5rem;
+    padding: 0 var(--lf-space-3);
+    background: var(--lf-surface-raised);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    font-size: 0.95rem;
+  }
+  .quick input:focus,
+  .quick select:focus {
+    outline: none;
+    border-color: var(--lf-accent);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--lf-space-3);
+    margin-top: var(--lf-space-5);
+    padding: 0;
+    list-style: none;
+  }
+  .card {
+    position: relative;
+    display: grid;
+    grid-template-columns: 64px 1fr;
+    gap: var(--lf-space-4);
+    padding: var(--lf-space-3);
+    background: var(--lf-surface-raised);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-lg);
+    transition:
+      transform var(--lf-dur) var(--lf-ease-out),
+      box-shadow var(--lf-dur) var(--lf-ease-out),
+      border-color var(--lf-dur-fast) var(--lf-ease);
+  }
+  .card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--lf-shadow);
+  }
+  .card.selected {
+    border-color: var(--tint);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--tint), transparent 70%);
+  }
+  .card.draft {
+    border-style: dashed;
+    border-color: color-mix(in oklab, var(--lf-accent), transparent 40%);
+    background: color-mix(in oklab, var(--lf-surface-raised), var(--lf-accent) 4%);
+  }
+  .open {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    cursor: pointer;
+  }
+  .open:focus-visible {
+    outline: 2px solid var(--lf-accent);
+    outline-offset: 2px;
+  }
+  .thumb {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    overflow: hidden;
+    border-radius: var(--lf-radius-md);
+    background: color-mix(in oklab, var(--tint), var(--lf-ink) 62%);
+    color: color-mix(in oklab, var(--tint), white 55%);
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .text {
+    min-width: 0;
+  }
+  .kind-label {
+    font-family: var(--lf-font-label);
+    font-weight: 700;
+    font-size: 0.82rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--tint);
+  }
+  .draft-label {
+    color: var(--lf-accent);
+  }
+  h3 {
+    font-family: var(--lf-font-display);
+    font-weight: 400;
+    font-size: 1.4rem;
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+  .summary {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 2px;
+    font-family: var(--lf-font-story);
+    font-size: 0.98rem;
+    line-height: 1.35;
+    color: var(--lf-text-dim);
+  }
+  .meter {
+    height: 3px;
+    margin-top: var(--lf-space-2);
+    border-radius: 2px;
+    background: var(--lf-border);
+    overflow: hidden;
+  }
+  .meter span {
+    display: block;
+    height: 100%;
+    background: var(--tint);
+    transition: width var(--lf-dur-slow) var(--lf-ease-out);
+  }
+  .quick-review {
+    position: absolute;
+    z-index: 2;
+    top: var(--lf-space-2);
+    right: var(--lf-space-2);
+    display: flex;
+    gap: 4px;
+  }
+  .quick-review button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-sm);
+    background: var(--lf-surface);
+    color: var(--lf-text-dim);
+    cursor: pointer;
+  }
+  .quick-review button:first-child:hover {
+    border-color: var(--lf-live);
+    color: var(--lf-live);
+  }
+  .quick-review button:last-child:hover {
+    border-color: var(--lf-danger);
+    color: var(--lf-danger);
+  }
+
+  .skeleton {
+    height: 110px;
+    border-radius: var(--lf-radius-lg);
+    background: linear-gradient(100deg, var(--lf-surface-sunken) 30%, var(--lf-surface-raised) 50%, var(--lf-surface-sunken) 70%);
+    background-size: 300% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
+  @keyframes shimmer {
+    to {
+      background-position: -150% 0;
+    }
+  }
+  .error {
+    margin-top: var(--lf-space-4);
+    color: var(--lf-danger);
+  }
+  .none {
+    margin-top: var(--lf-space-6);
+    color: var(--lf-text-dim);
+  }
+
+  @media (max-width: 700px) {
+    .codex {
+      padding: var(--lf-space-5) var(--lf-space-4) var(--lf-space-12);
+    }
+    .quick {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .quick :global(.btn) {
+      grid-column: 1 / -1;
+    }
+    .search,
+    .search input {
+      width: 100%;
+    }
+    .filters {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      width: 100%;
+      /* La bande défile : elle ne doit pas imposer sa largeur à la page. */
+      contain: inline-size;
+    }
+    .empty {
+      padding: var(--lf-space-6);
+    }
+    .band {
+      padding: var(--lf-space-4);
+    }
+  }
+</style>

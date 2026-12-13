@@ -10,7 +10,6 @@
     renameBible,
     type BibleCard,
   } from "../lib/api";
-  import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
   import CoverArt from "../lib/ui/CoverArt.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
@@ -216,7 +215,7 @@
     <div class="grid">
       {#each visible as bible, i (bible.id)}
         <div class="cell" animate:flip={{ duration: 360 }} in:fly={{ y: 16, duration: 420, delay: Math.min(i, 8) * 50 }} out:fade={{ duration: 180 }}>
-          <UniverseCard {bible} href={legacy(`/bible/${bible.id}`)} highlight={highlight === bible.id}>
+          <UniverseCard {bible} href={`#/univers/${bible.id}`} highlight={highlight === bible.id}>
             {#snippet footer()}
               {#if editing === bible.id}
                 <form class="rename" onsubmit={(e) => (e.preventDefault(), saveRename(bible))}>
@@ -237,7 +236,7 @@
                 </div>
               {:else}
                 <div class="row-actions">
-                  <Button size="sm" variant="secondary" href={legacy(`/bible/${bible.id}`)}>Ouvrir l'atelier</Button>
+                  <Button size="sm" variant="secondary" href={`#/univers/${bible.id}`}>Ouvrir l'atelier</Button>
                   <span class="spacer"></span>
                   <Button size="sm" variant="ghost" onclick={() => startRename(bible)} aria-label="Renommer {bible.title}">
                     <Icon name="edit" size={16} />
