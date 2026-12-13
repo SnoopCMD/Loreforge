@@ -10,6 +10,8 @@ export interface BibleRow {
   tone_profile: string | null;
   /** Style visuel des images générées (R5) ; absent avant la migration 0015. */
   art_style?: string | null;
+  /** Palette du thème de l'univers (R5), JSON ; absente avant la migration 0016. */
+  theme_json?: string | null;
   status: string;
   created_at: number;
   updated_at: number;

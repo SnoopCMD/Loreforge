@@ -6,6 +6,8 @@
     createLink,
     deleteEntry,
     deleteLink,
+    entryImageFromReference,
+    generateEntryImage,
     removeEntryImage,
     updateEntry,
     uploadEntryImage,
@@ -13,6 +15,7 @@
     type CodexKind,
     type CodexKindSpec,
     type CodexLink,
+    type MoodboardImage,
   } from "../api";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -28,6 +31,8 @@
     kinds: CodexKindSpec[];
     entries: CodexEntry[];
     links: CodexLink[];
+    /** Images de référence rattachées à cette fiche (galerie, R5). */
+    references?: MoodboardImage[];
     onsaved: (entry: CodexEntry) => void;
     ondeleted: (id: string) => void;
     onlinks: (links: CodexLink[]) => void;
@@ -35,7 +40,8 @@
     onclose: () => void;
   }
 
-  let { bibleId, entry, kinds, entries, links, onsaved, ondeleted, onlinks, onselect, onclose }: Props = $props();
+  let { bibleId, entry, kinds, entries, links, references = [], onsaved, ondeleted, onlinks, onselect, onclose }: Props =
+    $props();
 
   interface Draft {
     kind: CodexKind;
@@ -141,6 +147,41 @@
     if (saved) onsaved(saved);
   }
 
+  // ── Image générée (R5) : proposée d'abord, posée seulement si on la garde ──
+  let proposal = $state<{ url: string; blob: Blob } | null>(null);
+  let generating = $state(false);
+  function dropProposal() {
+    if (proposal) URL.revokeObjectURL(proposal.url);
+    proposal = null;
+  }
+  async function generate() {
+    generating = true;
+    const blob = await run(() => generateEntryImage(bibleId, entry.id));
+    generating = false;
+    if (!blob) return;
+    dropProposal();
+    proposal = { url: URL.createObjectURL(blob), blob };
+  }
+  async function keepProposal() {
+    if (!proposal) return;
+    const p = proposal;
+    const ext = p.blob.type === "image/png" ? "png" : "jpg";
+    const file = new File([p.blob], `${entry.name}.${ext}`, { type: p.blob.type || "image/jpeg" });
+    const saved = await run(() => uploadEntryImage(bibleId, entry.id, file));
+    if (saved) {
+      onsaved(saved);
+      dropProposal();
+    }
+  }
+  async function useReference(imageId: string) {
+    const saved = await run(() => entryImageFromReference(bibleId, entry.id, imageId));
+    if (saved) {
+      dropProposal();
+      onsaved(saved);
+    }
+  }
+  $effect(() => () => untrack(() => proposal && URL.revokeObjectURL(proposal.url)));
+
   // ── Liens ──
   const byId = $derived(new Map(entries.map((e) => [e.id, e])));
   const outgoing = $derived(links.filter((l) => l.from_id === entry.id));
@@ -184,21 +225,47 @@
 <aside class="sheet" transition:fly={{ x: 40, duration: 320, opacity: 0 }} aria-label="Fiche : {entry.name}">
   <header class="head" style="--tint: {look.tint}">
     <div class="visual">
-      {#if entry.image_url}
+      {#if proposal}
+        <img src={proposal.url} alt="Proposition pour {entry.name}" />
+      {:else if entry.image_url}
         <img src={entry.image_url} alt="" />
       {:else}
         <span class="glyph"><Icon name={look.icon} size={34} /></span>
       {/if}
       <div class="visual-actions">
-        <button class="chip-btn" onclick={() => fileInput?.click()} disabled={saving}>
-          <Icon name="image" size={15} /> {entry.image_url ? "Changer" : "Ajouter une image"}
-        </button>
-        {#if entry.image_url}
-          <button class="chip-btn" onclick={dropImage} disabled={saving} aria-label="Retirer l'image">
+        {#if proposal}
+          <button class="chip-btn strong" onclick={keepProposal} disabled={saving}>
+            <Icon name="check" size={15} /> Garder
+          </button>
+          <button class="chip-btn" onclick={generate} disabled={saving} aria-label="Autre proposition" title="Autre proposition">
+            <Icon name="dice" size={15} />
+          </button>
+          <button class="chip-btn" onclick={dropProposal} disabled={saving} aria-label="Écarter la proposition" title="Écarter">
             <Icon name="close" size={15} />
           </button>
+        {:else}
+          <button class="chip-btn" onclick={() => fileInput?.click()} disabled={saving}>
+            <Icon name="image" size={15} /> {entry.image_url ? "Changer" : "Ajouter une image"}
+          </button>
+          <button class="chip-btn" onclick={generate} disabled={saving} title="Générer une image d'après la fiche">
+            <Icon name="sparkle" size={15} /> {generating ? "Génération…" : "Générer"}
+          </button>
+          {#if entry.image_url}
+            <button class="chip-btn" onclick={dropImage} disabled={saving} aria-label="Retirer l'image">
+              <Icon name="close" size={15} />
+            </button>
+          {/if}
         {/if}
       </div>
+      {#if references.length && !proposal}
+        <div class="ref-strip" aria-label="Références rattachées">
+          {#each references.slice(0, 6) as r (r.id)}
+            <button class="ref-thumb" onclick={() => useReference(r.id)} disabled={saving} title="Référence{r.caption ? ` : ${r.caption}` : ''} — cliquer pour en faire l'image de la fiche">
+              <img src={r.url} alt={r.caption ?? ""} />
+            </button>
+          {/each}
+        </div>
+      {/if}
       <input
         bind:this={fileInput}
         class="visually-hidden"
@@ -388,6 +455,38 @@
     left: var(--lf-space-3);
     display: flex;
     gap: var(--lf-space-1);
+  }
+  .ref-strip {
+    position: absolute;
+    z-index: 1;
+    right: var(--lf-space-3);
+    bottom: var(--lf-space-3);
+    display: flex;
+    gap: 4px;
+  }
+  .ref-thumb {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 8px;
+    border: 2px solid rgb(255 255 255 / 0.7);
+    background: none;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  }
+  .ref-thumb img {
+    position: static;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .ref-thumb:hover {
+    border-color: #fff;
+  }
+  .chip-btn.strong {
+    background: var(--lf-accent);
+    color: var(--lf-bg);
   }
   .chip-btn {
     display: inline-flex;

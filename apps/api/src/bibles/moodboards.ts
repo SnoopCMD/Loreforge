@@ -66,9 +66,10 @@ interface ImageRow {
 }
 
 /** Vue client d'une image : jamais la clé R2, seulement l'URL de service. */
-function toPublicImage(row: ImageRow) {
+function toPublicImage(row: ImageRow, entryIds: string[] = []) {
   return {
     id: row.id,
+    entry_ids: entryIds,
     url: `/api/bibles/${row.bible_id}/moodboards/${row.moodboard_id}/images/${row.id}/file`,
     content_type: row.content_type,
     size_bytes: row.size_bytes,
@@ -79,7 +80,18 @@ function toPublicImage(row: ImageRow) {
   };
 }
 
-function toPublicBoard(row: MoodboardRow, images: ImageRow[]) {
+/** Fiches du codex rattachées à chaque image (R5), par id d'image. */
+async function loadImageLinks(db: D1Database, bibleId: string): Promise<Map<string, string[]>> {
+  const { results } = await db
+    .prepare(`SELECT image_id, entry_id FROM moodboard_image_entries WHERE bible_id = ? ORDER BY created_at`)
+    .bind(bibleId)
+    .all<{ image_id: string; entry_id: string }>();
+  const out = new Map<string, string[]>();
+  for (const r of results) out.set(r.image_id, [...(out.get(r.image_id) ?? []), r.entry_id]);
+  return out;
+}
+
+function toPublicBoard(row: MoodboardRow, images: ImageRow[], links = new Map<string, string[]>()) {
   return {
     id: row.id,
     title: row.title,
@@ -90,7 +102,7 @@ function toPublicBoard(row: MoodboardRow, images: ImageRow[]) {
     sort_order: row.sort_order,
     created_at: row.created_at,
     updated_at: row.updated_at,
-    images: images.map(toPublicImage),
+    images: images.map((img) => toPublicImage(img, links.get(img.id))),
   };
 }
 
@@ -143,12 +155,14 @@ moodboards.get("/:id/moodboards", async (c) => {
   )
     .bind(bible.id)
     .all<ImageRow>();
+  const links = await loadImageLinks(c.env.DB, bible.id);
 
   return c.json({
     moodboards: boards.map((board) =>
       toPublicBoard(
         board,
         images.filter((img) => img.moodboard_id === board.id),
+        links,
       ),
     ),
   });
@@ -233,7 +247,9 @@ moodboards.patch("/:id/moodboards/:mid", async (c) => {
     .run();
 
   const updated = await loadBoard(c.env.DB, bible.id, board.id);
-  return c.json(toPublicBoard(updated!, await listImages(c.env.DB, board.id)));
+  return c.json(
+    toPublicBoard(updated!, await listImages(c.env.DB, board.id), await loadImageLinks(c.env.DB, bible.id)),
+  );
 });
 
 // DELETE /:id/moodboards/:mid — le tableau et toutes ses images (D1 + R2).
@@ -246,6 +262,10 @@ moodboards.delete("/:id/moodboards/:mid", async (c) => {
 
   const images = await listImages(c.env.DB, board.id);
   await c.env.DB.batch([
+    c.env.DB.prepare(
+      `DELETE FROM moodboard_image_entries WHERE image_id IN
+         (SELECT id FROM moodboard_images WHERE moodboard_id = ?)`,
+    ).bind(board.id),
     c.env.DB.prepare(`DELETE FROM moodboard_images WHERE moodboard_id = ?`).bind(board.id),
     c.env.DB.prepare(`DELETE FROM bible_moodboards WHERE id = ?`).bind(board.id),
   ]);
@@ -545,7 +565,7 @@ moodboards.post("/:id/moodboards/:mid/images/zip", async (c) => {
       skipped: picked.skipped,
       over_quota: picked.overQuota,
       limit: MAX_IMAGES_PER_BOARD,
-      images: results.map(toPublicImage),
+      images: results.map((img) => toPublicImage(img)),
     },
     201,
   );
@@ -588,11 +608,71 @@ moodboards.delete("/:id/moodboards/:mid/images/:iid", async (c) => {
     .first<ImageRow>();
   if (!row) return c.json({ error: "image_not_found" }, 404);
 
-  await c.env.DB.prepare(`DELETE FROM moodboard_images WHERE id = ?`)
-    .bind(row.id)
-    .run();
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM moodboard_image_entries WHERE image_id = ?`).bind(row.id),
+    c.env.DB.prepare(`DELETE FROM moodboard_images WHERE id = ?`).bind(row.id),
+  ]);
   c.executionCtx.waitUntil(c.env.BUCKET.delete(row.r2_key));
   return c.json({ ok: true });
+});
+
+// PATCH /:id/moodboards/:mid/images/:iid — { caption?, entry_ids? } : légende,
+// et fiches du codex que l'image illustre (R5). entry_ids remplace la liste.
+const MAX_LINKS_PER_IMAGE = 12;
+moodboards.patch("/:id/moodboards/:mid/images/:iid", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await c.env.DB.prepare(
+    `SELECT * FROM moodboard_images WHERE id = ? AND moodboard_id = ? AND bible_id = ?`,
+  )
+    .bind(c.req.param("iid"), c.req.param("mid"), bible.id)
+    .first<ImageRow>();
+  if (!row) return c.json({ error: "image_not_found" }, 404);
+
+  let body: { caption?: unknown; entry_ids?: unknown };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "invalid_json" }, 400);
+  }
+  const statements: D1PreparedStatement[] = [];
+  if (body.caption !== undefined) {
+    statements.push(
+      c.env.DB.prepare(`UPDATE moodboard_images SET caption = ? WHERE id = ?`).bind(
+        cleanText(body.caption, MAX_CAPTION),
+        row.id,
+      ),
+    );
+  }
+  if (body.entry_ids !== undefined) {
+    const ids = Array.isArray(body.entry_ids) ? [...new Set(body.entry_ids)] : null;
+    if (!ids || ids.length > MAX_LINKS_PER_IMAGE || ids.some((v) => typeof v !== "string")) {
+      return c.json({ error: "invalid_links" }, 400);
+    }
+    if (ids.length) {
+      const { results } = await c.env.DB.prepare(
+        `SELECT id FROM codex_entries WHERE bible_id = ? AND id IN (${ids.map(() => "?").join(",")})`,
+      )
+        .bind(bible.id, ...ids)
+        .all<{ id: string }>();
+      if (results.length !== ids.length) return c.json({ error: "entry_not_found" }, 404);
+    }
+    const now = Date.now();
+    statements.push(c.env.DB.prepare(`DELETE FROM moodboard_image_entries WHERE image_id = ?`).bind(row.id));
+    for (const eid of ids as string[]) {
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO moodboard_image_entries (image_id, entry_id, bible_id, created_at) VALUES (?, ?, ?, ?)`,
+        ).bind(row.id, eid, bible.id, now),
+      );
+    }
+  }
+  if (!statements.length) return c.json({ error: "empty_patch" }, 400);
+  await c.env.DB.batch(statements);
+
+  const updated = await c.env.DB.prepare(`SELECT * FROM moodboard_images WHERE id = ?`).bind(row.id).first<ImageRow>();
+  const links = await loadImageLinks(c.env.DB, bible.id);
+  return c.json(toPublicImage(updated!, links.get(row.id)));
 });
 
 // POST /:id/moodboards/:mid/analyze — lecture d'ambiance + palettes proposées.

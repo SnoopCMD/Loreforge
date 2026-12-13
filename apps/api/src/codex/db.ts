@@ -123,6 +123,9 @@ export async function deleteEntries(
     keys.push(...results.map((r) => r.image_r2_key));
     await db.batch([
       db
+        .prepare(`DELETE FROM moodboard_image_entries WHERE bible_id = ? AND entry_id IN (${marks})`)
+        .bind(bibleId, ...chunk),
+      db
         .prepare(
           `DELETE FROM codex_links WHERE bible_id = ?
            AND (from_id IN (${marks}) OR to_id IN (${marks}))`,
@@ -139,6 +142,7 @@ export async function deleteEntries(
 /** Instructions de suppression de tout le codex d'une bible (cascade de DELETE /bibles/:id). */
 export function codexPurgeStatements(db: D1Database, bibleId: string): D1PreparedStatement[] {
   return [
+    db.prepare(`DELETE FROM moodboard_image_entries WHERE bible_id = ?`).bind(bibleId),
     db.prepare(`DELETE FROM codex_links WHERE bible_id = ?`).bind(bibleId),
     db.prepare(`DELETE FROM codex_entries WHERE bible_id = ?`).bind(bibleId),
     db.prepare(`DELETE FROM codex_maps WHERE bible_id = ?`).bind(bibleId),

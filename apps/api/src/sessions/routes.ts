@@ -98,6 +98,9 @@ sessions.post("/", async (c) => {
   const bible = await findOwnedBible(c.env.DB, body.bible_id, user.id);
   if (!bible) return c.json({ error: "bible_not_found" }, 404);
   if (!bible.canon_md) return c.json({ error: "empty_bible" }, 400);
+  // Sans palette demandée, la partie prend le thème de l'univers (R5) ;
+  // { palette: null } garde explicitement la DA par défaut.
+  if (body.palette === undefined && bible.theme_json) paletteJson = bible.theme_json;
 
   if (characterId) {
     const character = await c.env.DB.prepare(

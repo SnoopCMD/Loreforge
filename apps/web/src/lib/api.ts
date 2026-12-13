@@ -82,6 +82,20 @@ const MESSAGES: Record<string, string> = {
   image_quota: "Limite d'images générées atteinte pour aujourd'hui (30). Revenez demain.",
   image_failed: "L'image n'a pas pu être générée. Réessayez.",
   invalid_style: "Ce style visuel est trop long.",
+  too_many_moodboards: "Cet univers a atteint son nombre maximal de tableaux (20).",
+  too_many_images: "Ce tableau est plein (60 images).",
+  moodboard_not_found: "Ce tableau n'existe plus.",
+  image_not_found: "Cette image n'existe plus.",
+  empty_moodboard: "Ajoutez des images au tableau avant de l'analyser.",
+  analyzer_not_configured: "L'analyse d'ambiance n'est pas disponible sur ce serveur.",
+  analysis_failed: "L'analyse d'ambiance a échoué. Réessayez.",
+  fetch_failed: "Cette adresse ne donne pas d'image.",
+  invalid_url: "Adresse invalide.",
+  blocked_url: "Cette adresse n'est pas autorisée.",
+  zip_too_large: "Archive trop lourde.",
+  no_image_in_zip: "Aucune image dans cette archive.",
+  invalid_links: "Trop de fiches liées à cette image.",
+  invalid_palette: "Cette palette est invalide.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -227,7 +241,85 @@ export interface Codex {
   map: WorldMap | null;
   /** Style visuel de l'univers (R5) : repris par toutes les images générées. */
   art_style: string | null;
+  /** Thème de l'univers (R5) : palette adoptée depuis un tableau analysé. */
+  theme: Palette | null;
 }
+
+// ── Galerie de références (tableaux d'ambiance) ──
+
+export type PaletteKey = "void" | "nebula" | "arcane" | "spirit" | "ember" | "parchment" | "parchment_dim" | "line";
+export interface Palette {
+  name: string;
+  mood: string;
+  colors: Record<PaletteKey, string>;
+}
+export interface MoodboardImage {
+  id: string;
+  url: string;
+  caption: string | null;
+  source_url: string | null;
+  entry_ids: string[];
+  content_type: string;
+  size_bytes: number;
+  sort_order: number;
+  created_at: number;
+}
+export interface Moodboard {
+  id: string;
+  title: string;
+  note: string | null;
+  analysis_md: string | null;
+  palettes: Palette[];
+  analyzed_at: number | null;
+  updated_at: number;
+  images: MoodboardImage[];
+}
+
+export const listMoodboards = async (bibleId: string) =>
+  (await request<{ moodboards: Moodboard[] }>(`/bibles/${bibleId}/moodboards`)).moodboards;
+export const createMoodboard = (bibleId: string, title: string) =>
+  request<Moodboard>(`/bibles/${bibleId}/moodboards`, json("POST", { title }));
+export const updateMoodboard = (bibleId: string, id: string, patch: { title?: string; note?: string }) =>
+  request<Moodboard>(`/bibles/${bibleId}/moodboards/${id}`, json("PATCH", patch));
+export const deleteMoodboard = (bibleId: string, id: string) =>
+  request<{ ok: true }>(`/bibles/${bibleId}/moodboards/${id}`, { method: "DELETE" });
+export function addMoodboardFile(bibleId: string, id: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request<MoodboardImage>(`/bibles/${bibleId}/moodboards/${id}/images`, { method: "POST", body: form });
+}
+export const addMoodboardUrl = (bibleId: string, id: string, url: string) =>
+  request<MoodboardImage>(`/bibles/${bibleId}/moodboards/${id}/images`, json("POST", { url }));
+export function addMoodboardZip(bibleId: string, id: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request<{ added: number; skipped: number; over_quota: number }>(
+    `/bibles/${bibleId}/moodboards/${id}/images/zip`,
+    { method: "POST", body: form },
+  );
+}
+export const updateMoodboardImage = (
+  bibleId: string,
+  boardId: string,
+  imageId: string,
+  patch: { caption?: string; entry_ids?: string[] },
+) => request<MoodboardImage>(`/bibles/${bibleId}/moodboards/${boardId}/images/${imageId}`, json("PATCH", patch));
+export const deleteMoodboardImage = (bibleId: string, boardId: string, imageId: string) =>
+  request<{ ok: true }>(`/bibles/${bibleId}/moodboards/${boardId}/images/${imageId}`, { method: "DELETE" });
+export const analyzeMoodboard = (bibleId: string, id: string) =>
+  request<{ analysis_md: string; palettes: Palette[]; analyzed_at: number }>(
+    `/bibles/${bibleId}/moodboards/${id}/analyze`,
+    { method: "POST" },
+  );
+export const setUniverseTheme = async (bibleId: string, palette: Palette | null) =>
+  (await request<{ theme: Palette | null }>(`/bibles/${bibleId}/codex/theme`, json("PUT", { palette }))).theme;
+export const entryImageFromReference = async (bibleId: string, entryId: string, imageId: string) =>
+  (
+    await request<{ entry: CodexEntry }>(
+      `/bibles/${bibleId}/codex/${entryId}/image/from-reference`,
+      json("POST", { image_id: imageId }),
+    )
+  ).entry;
 
 export type CodexEntryInput = Partial<
   Pick<CodexEntry, "kind" | "name" | "aliases" | "summary" | "body_md" | "fields" | "status" | "map_pos">

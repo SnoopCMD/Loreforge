@@ -33,6 +33,7 @@ import {
 } from "./db";
 import { extractCodex, type ExtractedEntry } from "./extract";
 import { buildEntityImagePrompt, entityImageSize } from "./entityart";
+import { parsePalette, serializePalette } from "../bibles/palette";
 import {
   buildPaintPrompt,
   cleanArtStyle,
@@ -105,7 +106,22 @@ codex.get("/:id/codex", async (c) => {
     links: links.map(toPublicLink),
     map: toPublicMap(map),
     art_style: bible.art_style ?? null,
+    theme: parsePalette(bible.theme_json ?? null),
   });
+});
+
+// PUT /:id/codex/theme — { palette } : thème de l'univers (R5), en général une
+// palette tirée d'un tableau de références analysé ; { palette: null } revient
+// à la DA par défaut. Les nouvelles parties le prennent d'office.
+codex.put("/:id/codex/theme", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  if (!body || body.palette === undefined) return c.json({ error: "invalid_palette" }, 400);
+  const json = body.palette === null ? null : serializePalette(body.palette);
+  if (body.palette !== null && json === null) return c.json({ error: "invalid_palette" }, 400);
+  await c.env.DB.prepare(`UPDATE bibles SET theme_json = ? WHERE id = ?`).bind(json, bible.id).run();
+  return c.json({ theme: parsePalette(json) });
 });
 
 // PUT /:id/codex/style — style visuel de l'univers (R5) : repris par toutes
@@ -528,6 +544,40 @@ codex.post("/:id/codex/:eid/image/generate", async (c) => {
     console.error("[codex] génération d'image échouée :", err);
     return c.json({ error: "image_failed" }, 502);
   }
+});
+
+// POST /:id/codex/:eid/image/from-reference — { image_id } : une image d'un
+// tableau de références devient l'image de la fiche (copie dans R2 : retirer
+// l'image du tableau ne vide pas la fiche).
+codex.post("/:id/codex/:eid/image/from-reference", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row) return c.json({ error: "entry_not_found" }, 404);
+  const body = await readJson(c);
+  const imageId = typeof body?.image_id === "string" ? body.image_id : "";
+  const ref = await c.env.DB.prepare(
+    `SELECT r2_key, content_type FROM moodboard_images WHERE id = ? AND bible_id = ?`,
+  )
+    .bind(imageId, bible.id)
+    .first<{ r2_key: string; content_type: string }>();
+  if (!ref) return c.json({ error: "image_not_found" }, 404);
+  const object = await c.env.BUCKET.get(ref.r2_key);
+  if (!object) return c.json({ error: "image_not_found" }, 404);
+
+  const key = `codex/${bible.id}/${row.id}/${crypto.randomUUID()}.${extFor(ref.content_type)}`;
+  await c.env.BUCKET.put(key, await object.arrayBuffer(), { httpMetadata: { contentType: ref.content_type } });
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `UPDATE codex_entries SET image_r2_key = ?, image_content_type = ?, updated_at = ?
+     WHERE id = ? AND bible_id = ?`,
+  )
+    .bind(key, ref.content_type, now, row.id, bible.id)
+    .run();
+  if (row.image_r2_key) purge(c, [row.image_r2_key]);
+  return c.json({
+    entry: toPublicEntry({ ...row, image_r2_key: key, image_content_type: ref.content_type, updated_at: now }),
+  });
 });
 
 codex.get("/:id/codex/:eid/image", async (c) => {

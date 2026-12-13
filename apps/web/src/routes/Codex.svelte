@@ -7,15 +7,17 @@
     extractCodex,
     getBible,
     getCodex,
+    listMoodboards,
     reviewDrafts,
     type Codex,
+    type Moodboard,
     type CodexEntry,
     type CodexKind,
     type CodexLink,
   } from "../lib/api";
   import EntrySheet from "../lib/codex/EntrySheet.svelte";
   import MapEditor from "../lib/codex/MapEditor.svelte";
-  import Gallery from "../lib/codex/Gallery.svelte";
+  import References from "../lib/codex/References.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -30,11 +32,16 @@
   let codex = $state<Codex | null>(null);
   let loadError = $state<string | null>(null);
 
+  // Tableaux de références (R5) : chargés à part, une erreur ici ne doit pas
+  // empêcher d'ouvrir le codex.
+  let boards = $state<Moodboard[]>([]);
+
   async function load() {
     try {
       const [bible, data] = await Promise.all([getBible(id), getCodex(id)]);
       title = bible.title;
       codex = data;
+      listMoodboards(id).then((b) => (boards = b), () => {});
     } catch (err) {
       loadError = err instanceof ApiError && err.status === 404 ? "Cet univers est introuvable." : "Chargement impossible.";
     }
@@ -255,16 +262,17 @@
     </div>
 
     {#if view === "gallery"}
-      <Gallery
+      <References
         bibleId={id}
-        kinds={codex.kinds}
+        {boards}
         {entries}
-        map={codex.map}
+        theme={codex.theme}
         artStyle={codex.art_style}
+        onboards={(b) => (boards = b)}
+        ontheme={(t) => codex && (codex.theme = t)}
         onstyle={(st) => codex && (codex.art_style = st)}
         onsaved={replaceEntry}
         onselect={(eid) => (selectedId = eid)}
-        onmap={() => setView("map")}
       />
     {:else if view === "map"}
       <MapEditor
@@ -367,6 +375,7 @@
     kinds={codex.kinds}
     {entries}
     links={codex.links}
+    references={boards.flatMap((b) => b.images.filter((i) => i.entry_ids.includes(selected.id)))}
     onsaved={replaceEntry}
     ondeleted={removeEntry}
     onlinks={setLinks}
