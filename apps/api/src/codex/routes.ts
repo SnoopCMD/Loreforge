@@ -1,0 +1,494 @@
+// Routes /api/bibles/:id/codex — codex d'entités (refonte R1).
+// Propriété vérifiée par findOwnedBible sur chaque appel. Le codex ne touche
+// ni canon_md ni l'index RAG : il sera lu directement par le MJ v2 (R2).
+
+import { Hono } from "hono";
+import type { Context } from "hono";
+import type { AppEnv } from "../env";
+import { requireAuth } from "../auth/middleware";
+import { findOwnedBible } from "../bibles/db";
+import { bareType, extFor, isSupportedType, MAX_IMAGE_BYTES } from "../bibles/moodboards";
+import { listSections } from "../bibles/sections";
+import {
+  cleanAliases,
+  cleanFields,
+  isCodexKind,
+  KINDS,
+  MAX_BODY,
+  MAX_NAME,
+  MAX_SUMMARY,
+  type CodexKind,
+} from "./kinds";
+import {
+  deleteEntries,
+  listEntries,
+  listLinks,
+  loadEntry,
+  toPublicEntry,
+  toPublicLink,
+  type EntryRow,
+} from "./db";
+import { extractCodex, type ExtractedEntry } from "./extract";
+
+export const codex = new Hono<AppEnv>();
+
+codex.use("*", requireAuth);
+
+const MAX_ENTRIES_PER_BIBLE = 2000;
+const MAX_LINKS_PER_BIBLE = 6000;
+const MAX_RELATION = 80;
+
+async function owned(c: Context<AppEnv>) {
+  return findOwnedBible(c.env.DB, c.req.param("id") ?? "", c.get("user").id);
+}
+
+async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
+  try {
+    const body = await c.req.json();
+    return body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function cleanString(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+async function countEntries(db: D1Database, bibleId: string): Promise<number> {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS n FROM codex_entries WHERE bible_id = ?`)
+    .bind(bibleId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+// GET /:id/codex — toutes les entrées et tous les liens, avec la définition
+// des types (le front construit les fiches à partir de `kinds`).
+codex.get("/:id/codex", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const [entries, links] = await Promise.all([
+    listEntries(c.env.DB, bible.id),
+    listLinks(c.env.DB, bible.id),
+  ]);
+  return c.json({
+    kinds: KINDS,
+    entries: entries.map(toPublicEntry),
+    links: links.map(toPublicLink),
+  });
+});
+
+// POST /:id/codex — crée une entrée (canon d'emblée : c'est l'auteur qui écrit).
+codex.post("/:id/codex", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  if (!body) return c.json({ error: "invalid_json" }, 400);
+
+  if (!isCodexKind(body.kind)) return c.json({ error: "invalid_kind" }, 400);
+  const name = cleanString(body.name, MAX_NAME);
+  if (!name) return c.json({ error: "invalid_name" }, 400);
+  if ((await countEntries(c.env.DB, bible.id)) >= MAX_ENTRIES_PER_BIBLE) {
+    return c.json({ error: "too_many_entries" }, 409);
+  }
+
+  const kind: CodexKind = body.kind;
+  const now = Date.now();
+  const row: EntryRow = {
+    id: crypto.randomUUID(),
+    bible_id: bible.id,
+    kind,
+    name,
+    aliases_json: JSON.stringify(cleanAliases(body.aliases, name)),
+    summary: cleanString(body.summary, MAX_SUMMARY),
+    body_md: cleanString(body.body_md, MAX_BODY),
+    fields_json: JSON.stringify(cleanFields(kind, body.fields)),
+    image_r2_key: null,
+    image_content_type: null,
+    status: "canon",
+    source_section_id: null,
+    sort_order: 0,
+    created_at: now,
+    updated_at: now,
+  };
+  await insertEntry(c.env.DB, row);
+  return c.json({ entry: toPublicEntry(row) }, 201);
+});
+
+async function insertEntry(db: D1Database, row: EntryRow): Promise<void> {
+  await insertStatement(db, row).run();
+}
+
+function insertStatement(db: D1Database, row: EntryRow): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO codex_entries
+        (id, bible_id, kind, name, aliases_json, summary, body_md, fields_json,
+         image_r2_key, image_content_type, status, source_section_id, sort_order,
+         created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      row.id,
+      row.bible_id,
+      row.kind,
+      row.name,
+      row.aliases_json,
+      row.summary,
+      row.body_md,
+      row.fields_json,
+      row.image_r2_key,
+      row.image_content_type,
+      row.status,
+      row.source_section_id,
+      row.sort_order,
+      row.created_at,
+      row.updated_at,
+    );
+}
+
+// PATCH /:id/codex/:eid — modifie une entrée. Seules les clés présentes
+// changent ; `fields` remplace l'ensemble des champs du type. Changer de type
+// ne garde que les champs compatibles avec le nouveau.
+codex.patch("/:id/codex/:eid", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row) return c.json({ error: "entry_not_found" }, 404);
+  const body = await readJson(c);
+  if (!body) return c.json({ error: "invalid_json" }, 400);
+
+  const next = { ...row };
+  if ("kind" in body) {
+    if (!isCodexKind(body.kind)) return c.json({ error: "invalid_kind" }, 400);
+    next.kind = body.kind;
+  }
+  if ("name" in body) {
+    const name = cleanString(body.name, MAX_NAME);
+    if (!name) return c.json({ error: "invalid_name" }, 400);
+    next.name = name;
+  }
+  if ("aliases" in body) next.aliases_json = JSON.stringify(cleanAliases(body.aliases, next.name));
+  if ("summary" in body) next.summary = cleanString(body.summary, MAX_SUMMARY);
+  if ("body_md" in body) next.body_md = cleanString(body.body_md, MAX_BODY);
+  if ("fields" in body || next.kind !== row.kind) {
+    const source = "fields" in body ? body.fields : JSON.parse(row.fields_json);
+    next.fields_json = JSON.stringify(cleanFields(next.kind, source));
+  }
+  if ("status" in body) {
+    if (body.status !== "canon" && body.status !== "draft") {
+      return c.json({ error: "invalid_status" }, 400);
+    }
+    next.status = body.status;
+  }
+  next.updated_at = Date.now();
+
+  await c.env.DB.prepare(
+    `UPDATE codex_entries SET kind = ?, name = ?, aliases_json = ?, summary = ?,
+       body_md = ?, fields_json = ?, status = ?, updated_at = ?
+     WHERE id = ? AND bible_id = ?`,
+  )
+    .bind(
+      next.kind,
+      next.name,
+      next.aliases_json,
+      next.summary,
+      next.body_md,
+      next.fields_json,
+      next.status,
+      next.updated_at,
+      row.id,
+      bible.id,
+    )
+    .run();
+  return c.json({ entry: toPublicEntry(next) });
+});
+
+// DELETE /:id/codex/:eid — l'entrée, ses liens et son image.
+codex.delete("/:id/codex/:eid", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row) return c.json({ error: "entry_not_found" }, 404);
+  const keys = await deleteEntries(c.env.DB, bible.id, [row.id]);
+  purge(c, keys);
+  return c.json({ ok: true });
+});
+
+function purge(c: Context<AppEnv>, keys: string[]): void {
+  if (keys.length) {
+    c.executionCtx.waitUntil(Promise.all(keys.map((k) => c.env.BUCKET.delete(k))).then(() => {}));
+  }
+}
+
+// ── Images (une par entrée : portrait, décor, illustration de l'auteur) ──
+
+codex.put("/:id/codex/:eid/image", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row) return c.json({ error: "entry_not_found" }, 404);
+
+  let form: Record<string, unknown>;
+  try {
+    form = await c.req.parseBody();
+  } catch {
+    return c.json({ error: "missing_file" }, 400);
+  }
+  const file = form["file"];
+  if (!(file instanceof File)) return c.json({ error: "missing_file" }, 400);
+  const contentType = bareType(file.type || "");
+  if (!isSupportedType(contentType)) return c.json({ error: "unsupported_type" }, 400);
+  if (file.size > MAX_IMAGE_BYTES) return c.json({ error: "image_too_large" }, 413);
+
+  // Clé neuve à chaque envoi : l'URL servie reste immuable et cachable.
+  const key = `codex/${bible.id}/${row.id}/${crypto.randomUUID()}.${extFor(contentType)}`;
+  await c.env.BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType } });
+  const now = Date.now();
+  await c.env.DB.prepare(
+    `UPDATE codex_entries SET image_r2_key = ?, image_content_type = ?, updated_at = ?
+     WHERE id = ? AND bible_id = ?`,
+  )
+    .bind(key, contentType, now, row.id, bible.id)
+    .run();
+  if (row.image_r2_key) purge(c, [row.image_r2_key]);
+  return c.json({
+    entry: toPublicEntry({ ...row, image_r2_key: key, image_content_type: contentType, updated_at: now }),
+  });
+});
+
+codex.get("/:id/codex/:eid/image", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row?.image_r2_key) return c.json({ error: "image_not_found" }, 404);
+  const object = await c.env.BUCKET.get(row.image_r2_key);
+  if (!object) return c.json({ error: "image_not_found" }, 404);
+  return new Response(object.body, {
+    headers: {
+      "content-type": row.image_content_type ?? "application/octet-stream",
+      // L'URL porte ?v=updated_at : une nouvelle image change l'URL.
+      "cache-control": "private, max-age=31536000, immutable",
+    },
+  });
+});
+
+codex.delete("/:id/codex/:eid/image", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row) return c.json({ error: "entry_not_found" }, 404);
+  if (row.image_r2_key) {
+    const now = Date.now();
+    await c.env.DB.prepare(
+      `UPDATE codex_entries SET image_r2_key = NULL, image_content_type = NULL, updated_at = ?
+       WHERE id = ? AND bible_id = ?`,
+    )
+      .bind(now, row.id, bible.id)
+      .run();
+    purge(c, [row.image_r2_key]);
+    return c.json({
+      entry: toPublicEntry({ ...row, image_r2_key: null, image_content_type: null, updated_at: now }),
+    });
+  }
+  return c.json({ entry: toPublicEntry(row) });
+});
+
+// ── Liens ────────────────────────────────────────────────────────────────
+
+codex.post("/:id/codex/links", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  if (!body) return c.json({ error: "invalid_json" }, 400);
+  const fromId = cleanString(body.from_id, 64);
+  const toId = cleanString(body.to_id, 64);
+  if (!fromId || !toId || fromId === toId) return c.json({ error: "invalid_link" }, 400);
+
+  const [from, to] = await Promise.all([
+    loadEntry(c.env.DB, bible.id, fromId),
+    loadEntry(c.env.DB, bible.id, toId),
+  ]);
+  if (!from || !to) return c.json({ error: "entry_not_found" }, 404);
+
+  const relation = cleanString(body.relation, MAX_RELATION);
+  const existing = await c.env.DB.prepare(
+    `SELECT * FROM codex_links WHERE bible_id = ? AND from_id = ? AND to_id = ? AND relation = ?`,
+  )
+    .bind(bible.id, fromId, toId, relation)
+    .first();
+  if (existing) return c.json({ error: "link_exists" }, 409);
+  const count = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM codex_links WHERE bible_id = ?`)
+    .bind(bible.id)
+    .first<{ n: number }>();
+  if ((count?.n ?? 0) >= MAX_LINKS_PER_BIBLE) return c.json({ error: "too_many_links" }, 409);
+
+  const link = {
+    id: crypto.randomUUID(),
+    bible_id: bible.id,
+    from_id: fromId,
+    to_id: toId,
+    relation,
+    created_at: Date.now(),
+  };
+  await c.env.DB.prepare(
+    `INSERT INTO codex_links (id, bible_id, from_id, to_id, relation, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(link.id, link.bible_id, link.from_id, link.to_id, link.relation, link.created_at)
+    .run();
+  return c.json({ link: toPublicLink(link) }, 201);
+});
+
+codex.delete("/:id/codex/links/:lid", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const res = await c.env.DB.prepare(`DELETE FROM codex_links WHERE id = ? AND bible_id = ?`)
+    .bind(c.req.param("lid"), bible.id)
+    .run();
+  if (!res.meta.changes) return c.json({ error: "link_not_found" }, 404);
+  return c.json({ ok: true });
+});
+
+// ── Extraction assistée et validation en lot ──────────────────────────────
+
+// POST /:id/codex/extract — un passage d'IA lit les sections de la bible et
+// propose des entrées en brouillon (status draft) que l'auteur valide en lot.
+// Les noms déjà présents au codex sont ignorés : relancer l'extraction après
+// avoir écrit de nouvelles sections n'ajoute que les nouveautés.
+codex.post("/:id/codex/extract", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "ai_unavailable" }, 503);
+
+  const sections = (await listSections(c.env.DB, bible.id)).filter(
+    (s) => s.kind !== "folder" && s.content_md.trim() !== "",
+  );
+  const sources = sections.length
+    ? sections.map((s) => ({ id: s.id, title: s.title, content_md: s.content_md }))
+    : [{ id: null, title: bible.title, content_md: bible.canon_md ?? "" }];
+  if (sources.every((s) => s.content_md.trim() === "")) {
+    return c.json({ error: "empty_bible" }, 400);
+  }
+
+  const existing = await listEntries(c.env.DB, bible.id);
+  let extracted: ExtractedEntry[];
+  try {
+    extracted = await extractCodex(c.env.ANTHROPIC_API_KEY, bible.title, sources);
+  } catch (err) {
+    console.error("[codex] extraction échouée :", err);
+    return c.json({ error: "extraction_failed" }, 502);
+  }
+
+  const byName = new Map<string, string>();
+  for (const row of existing) {
+    byName.set(row.name.toLowerCase(), row.id);
+    for (const alias of JSON.parse(row.aliases_json) as string[]) {
+      byName.set(alias.toLowerCase(), row.id);
+    }
+  }
+  const room = MAX_ENTRIES_PER_BIBLE - existing.length;
+  const now = Date.now();
+  const created: EntryRow[] = [];
+  for (const e of extracted) {
+    if (created.length >= room) break;
+    if (byName.has(e.name.toLowerCase())) continue;
+    const row: EntryRow = {
+      id: crypto.randomUUID(),
+      bible_id: bible.id,
+      kind: e.kind,
+      name: e.name,
+      aliases_json: JSON.stringify(e.aliases),
+      summary: e.summary,
+      body_md: "",
+      fields_json: JSON.stringify(e.fields),
+      image_r2_key: null,
+      image_content_type: null,
+      status: "draft",
+      source_section_id: e.source_id,
+      sort_order: 0,
+      created_at: now,
+      updated_at: now,
+    };
+    created.push(row);
+    byName.set(row.name.toLowerCase(), row.id);
+    for (const alias of e.aliases) byName.set(alias.toLowerCase(), row.id);
+  }
+
+  // Liens proposés par l'IA, résolus par nom (sur les entrées nouvelles ou
+  // existantes) ; seuls ceux qui partent d'une nouvelle entrée sont créés.
+  const newIds = new Set(created.map((r) => r.id));
+  const linkKeys = new Set<string>();
+  const links: Array<{ id: string; from_id: string; to_id: string; relation: string }> = [];
+  for (const e of extracted) {
+    const fromId = byName.get(e.name.toLowerCase());
+    if (!fromId || !newIds.has(fromId)) continue;
+    for (const l of e.links) {
+      const toId = byName.get(l.target.toLowerCase());
+      if (!toId || toId === fromId) continue;
+      const key = `${fromId}|${toId}|${l.relation}`;
+      if (linkKeys.has(key)) continue;
+      linkKeys.add(key);
+      links.push({ id: crypto.randomUUID(), from_id: fromId, to_id: toId, relation: l.relation });
+    }
+  }
+
+  const statements = [
+    ...created.map((row) => insertStatement(c.env.DB, row)),
+    ...links.map((l) =>
+      c.env.DB.prepare(
+        `INSERT INTO codex_links (id, bible_id, from_id, to_id, relation, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      ).bind(l.id, bible.id, l.from_id, l.to_id, l.relation, now),
+    ),
+  ];
+  for (let i = 0; i < statements.length; i += 100) {
+    await c.env.DB.batch(statements.slice(i, i + 100));
+  }
+
+  return c.json({
+    created: created.length,
+    skipped: extracted.length - created.length,
+    entries: created.map(toPublicEntry),
+    links: links.map(toPublicLink),
+  });
+});
+
+// POST /:id/codex/review — valide ou écarte des brouillons en lot.
+// { accept?: string[] | "all", reject?: string[] | "all" } ; seuls les
+// brouillons sont concernés, une entrée déjà au canon n'est jamais supprimée ici.
+codex.post("/:id/codex/review", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  if (!body) return c.json({ error: "invalid_json" }, 400);
+
+  const drafts = (await listEntries(c.env.DB, bible.id)).filter((e) => e.status === "draft");
+  const draftIds = new Set(drafts.map((d) => d.id));
+  const pick = (value: unknown): string[] =>
+    value === "all"
+      ? [...draftIds]
+      : Array.isArray(value)
+        ? value.filter((v): v is string => typeof v === "string" && draftIds.has(v))
+        : [];
+
+  const reject = pick(body.reject);
+  const rejectSet = new Set(reject);
+  const accept = pick(body.accept).filter((id) => !rejectSet.has(id));
+
+  const now = Date.now();
+  for (let i = 0; i < accept.length; i += 50) {
+    const chunk = accept.slice(i, i + 50);
+    await c.env.DB.prepare(
+      `UPDATE codex_entries SET status = 'canon', updated_at = ?
+       WHERE bible_id = ? AND id IN (${chunk.map(() => "?").join(",")})`,
+    )
+      .bind(now, bible.id, ...chunk)
+      .run();
+  }
+  purge(c, await deleteEntries(c.env.DB, bible.id, reject));
+  return c.json({ accepted: accept.length, rejected: reject.length });
+});

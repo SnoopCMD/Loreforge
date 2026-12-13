@@ -258,7 +258,7 @@ moodboards.delete("/:id/moodboards/:mid", async (c) => {
 });
 
 /** Extension de fichier déduite du type MIME (clé R2 lisible). */
-function extFor(contentType: string): string {
+export function extFor(contentType: string): string {
   switch (contentType) {
     case "image/png":
       return "png";
@@ -271,12 +271,12 @@ function extFor(contentType: string): string {
   }
 }
 
-function isSupportedType(contentType: string): boolean {
+export function isSupportedType(contentType: string): boolean {
   return (VISION_MEDIA_TYPES as readonly string[]).includes(contentType);
 }
 
 /** Type MIME nu, sans paramètres (`image/png; charset=…`). */
-function bareType(header: string): string {
+export function bareType(header: string): string {
   return header.split(";")[0].trim().toLowerCase();
 }
 

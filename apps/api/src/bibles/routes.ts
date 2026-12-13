@@ -10,6 +10,7 @@ import {
 } from "./normalize";
 import { purgeBibleIndex, reindexBible } from "../rag/store";
 import { purgeSessionAudio } from "../tts/cartesia";
+import { codexPurgeStatements } from "../codex/db";
 import {
   detectFormat,
   ensureExtractedSize,
@@ -287,6 +288,13 @@ bibles.delete("/:id", async (c) => {
     .bind(id)
     .all<{ r2_key: string }>();
 
+  // Images du codex : même raison.
+  const { results: codexImages } = await c.env.DB.prepare(
+    `SELECT image_r2_key FROM codex_entries WHERE bible_id = ? AND image_r2_key IS NOT NULL`,
+  )
+    .bind(id)
+    .all<{ image_r2_key: string }>();
+
   // Sessions de la bible : leurs actes doivent partir avant elles
   // (session_acts référence game_sessions), et leurs récits audio avec.
   const { results: bibleSessions } = await c.env.DB.prepare(
@@ -322,12 +330,18 @@ bibles.delete("/:id", async (c) => {
     c.env.DB.prepare(`DELETE FROM characters WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(`DELETE FROM richness_scores WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(`DELETE FROM sheet_schemas WHERE bible_id = ?`).bind(id),
+    ...codexPurgeStatements(c.env.DB, id),
     c.env.DB.prepare(`DELETE FROM bible_sections WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(`DELETE FROM bibles WHERE id = ?`).bind(id),
   ]);
 
   if (row.r2_key) {
     c.executionCtx.waitUntil(c.env.BUCKET.delete(row.r2_key));
+  }
+  if (codexImages.length) {
+    c.executionCtx.waitUntil(
+      Promise.all(codexImages.map((img) => c.env.BUCKET.delete(img.image_r2_key))).then(() => {}),
+    );
   }
   if (moodboardImages.length) {
     c.executionCtx.waitUntil(
