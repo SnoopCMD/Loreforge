@@ -2,6 +2,7 @@
 // Propriété vérifiée par findOwnedBible sur chaque appel. Le codex ne touche
 // ni canon_md ni l'index RAG : il sera lu directement par le MJ v2 (R2).
 
+import Anthropic from "@anthropic-ai/sdk";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
@@ -380,6 +381,10 @@ codex.post("/:id/codex/extract", async (c) => {
     extracted = await extractCodex(c.env.ANTHROPIC_API_KEY, bible.title, sources);
   } catch (err) {
     console.error("[codex] extraction échouée :", err);
+    // Clé refusée par Anthropic : réessayer ne sert à rien, il faut la changer.
+    if (err instanceof Anthropic.APIError && (err.status === 401 || err.status === 403)) {
+      return c.json({ error: "ai_key_invalid" }, 503);
+    }
     return c.json({ error: "extraction_failed" }, 502);
   }
 

@@ -77,6 +77,7 @@ const MESSAGES: Record<string, string> = {
   image_too_large: "Image trop lourde (5 Mo maximum).",
   ai_unavailable: "L'IA n'est pas disponible sur ce serveur.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
+  ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
 };
 

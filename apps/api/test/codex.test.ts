@@ -7,6 +7,7 @@ import {
   assertAnthropicMockConsumed,
   installAnthropicMock,
   lastAnthropicRequest,
+  mockAnthropicError,
   mockAnthropicText,
 } from "./anthropic-mock";
 import { cleanFields, completeness } from "../src/codex/kinds";
@@ -330,6 +331,17 @@ describe("extraction assistée", () => {
     ]);
     // Le lien vers l'entrée écartée est parti avec elle.
     expect(after.links).toHaveLength(1);
+  });
+});
+
+describe("extraction : clé refusée", () => {
+  it("signale une clé invalide plutôt qu'un échec à réessayer", async () => {
+    const cookie = await login("codex-badkey@example.com");
+    const bibleId = await createBible(cookie, "# Clé\n\nTexte.");
+    mockAnthropicError(401, "invalid x-api-key");
+    const res = await api(cookie, `/${bibleId}/codex/extract`, "POST");
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "ai_key_invalid" });
   });
 });
 
