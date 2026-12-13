@@ -32,6 +32,15 @@ import {
   type EntryRow,
 } from "./db";
 import { extractCodex, type ExtractedEntry } from "./extract";
+import {
+  buildMapLayoutMessage,
+  MAP_LAYOUT_MODEL,
+  MAP_LAYOUT_PROMPT,
+  MAP_LAYOUT_SCHEMA,
+  MAX_LAYOUT_PLACES,
+  MAX_LAYOUT_TOKENS,
+  normalizeLayout,
+} from "./maplayout";
 
 export const codex = new Hono<AppEnv>();
 
@@ -146,6 +155,79 @@ codex.delete("/:id/codex/map", async (c) => {
     purge(c, [row.r2_key]);
   }
   return c.json({ map: null });
+});
+
+// POST /:id/codex/map/layout — générateur (R5) : un appel court place les lieux
+// du codex et choisit la forme du monde. Rien n'est enregistré : l'auteur voit
+// l'aperçu, et ne garde que s'il le veut (PUT …/map puis …/map/pins).
+codex.post("/:id/codex/map/layout", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "ai_unavailable" }, 503);
+  const [entries, links] = await Promise.all([listEntries(c.env.DB, bible.id), listLinks(c.env.DB, bible.id)]);
+  const locations = entries
+    .filter((e) => e.kind === "location" && e.status === "canon")
+    // Les plus décrits d'abord : ce sont eux qui portent la géographie.
+    .sort((a, b) => b.summary.length + b.body_md.length - (a.summary.length + a.body_md.length))
+    .slice(0, MAX_LAYOUT_PLACES);
+  if (!locations.length) return c.json({ error: "no_locations" }, 400);
+
+  try {
+    const client = new Anthropic({ apiKey: c.env.ANTHROPIC_API_KEY });
+    const response = await client.messages.create(
+      {
+        model: MAP_LAYOUT_MODEL,
+        max_tokens: MAX_LAYOUT_TOKENS,
+        system: MAP_LAYOUT_PROMPT,
+        output_config: { effort: "low", format: { type: "json_schema", schema: MAP_LAYOUT_SCHEMA } },
+        messages: [{ role: "user", content: buildMapLayoutMessage(bible.title, locations, links) }],
+      },
+      { maxRetries: 1 },
+    );
+    const text = response.content
+      .filter((b) => b.type === "text")
+      .map((b) => b.text)
+      .join("");
+    const layout = normalizeLayout(JSON.parse(text), new Set(locations.map((l) => l.id)));
+    return c.json({ layout });
+  } catch (err) {
+    console.error("[codex] disposition de carte échouée :", err);
+    if (err instanceof Anthropic.APIError && (err.status === 401 || err.status === 403)) {
+      return c.json({ error: "ai_key_invalid" }, 503);
+    }
+    return c.json({ error: "layout_failed" }, 502);
+  }
+});
+
+// PUT /:id/codex/map/pins — pose (ou retire, pos null) plusieurs épingles d'un
+// coup : la carte générée arrive avec tous ses lieux.
+codex.put("/:id/codex/map/pins", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  const pins = Array.isArray(body?.pins) ? (body.pins as unknown[]) : null;
+  if (!pins || pins.length > MAX_ENTRIES_PER_BIBLE) return c.json({ error: "invalid_pins" }, 400);
+  const statements: D1PreparedStatement[] = [];
+  for (const row of pins) {
+    const p = (row ?? {}) as { id?: unknown; x?: unknown; y?: unknown };
+    if (typeof p.id !== "string") return c.json({ error: "invalid_pins" }, 400);
+    const off = p.x === null && p.y === null;
+    const x = Number(p.x);
+    const y = Number(p.y);
+    if (!off && (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1)) {
+      return c.json({ error: "invalid_pins" }, 400);
+    }
+    statements.push(
+      c.env.DB.prepare(
+        // updated_at reste : il versionne l'URL de l'image de l'entrée.
+        `UPDATE codex_entries SET map_x = ?, map_y = ?
+         WHERE id = ? AND bible_id = ? AND kind = 'location'`,
+      ).bind(off ? null : Math.round(x * 10000) / 10000, off ? null : Math.round(y * 10000) / 10000, p.id, bible.id),
+    );
+  }
+  if (statements.length) await c.env.DB.batch(statements);
+  const entries = await listEntries(c.env.DB, bible.id);
+  return c.json({ entries: entries.filter((e) => e.kind === "location").map(toPublicEntry) });
 });
 
 // POST /:id/codex — crée une entrée (canon d'emblée : c'est l'auteur qui écrit).

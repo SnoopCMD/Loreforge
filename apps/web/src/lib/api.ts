@@ -76,6 +76,8 @@ const MESSAGES: Record<string, string> = {
   unsupported_type: "Image non prise en charge (PNG, JPEG, GIF ou WebP).",
   image_too_large: "Image trop lourde (5 Mo maximum).",
   ai_unavailable: "L'IA n'est pas disponible sur ce serveur.",
+  no_locations: "Ce codex n'a pas encore de lieu validé à placer sur une carte.",
+  layout_failed: "Le cartographe n'a pas pu lire vos lieux. Réessayez.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -207,6 +209,9 @@ export interface MapPos {
   y: number;
 }
 
+export type { MapLayout } from "./codex/mapgen";
+import type { MapLayout } from "./codex/mapgen";
+
 export interface WorldMap {
   image_url: string;
 }
@@ -227,6 +232,13 @@ export async function uploadMap(bibleId: string, file: File) {
   form.append("file", file);
   return (await request<{ map: WorldMap }>(`/bibles/${bibleId}/codex/map`, { method: "PUT", body: form })).map;
 }
+
+/** Générateur (R5) : le serveur place les lieux, le navigateur dessine. */
+export const layoutMap = async (bibleId: string) =>
+  (await request<{ layout: MapLayout }>(`/bibles/${bibleId}/codex/map/layout`, json("POST", {}))).layout;
+
+export const setPins = async (bibleId: string, pins: Array<{ id: string; x: number | null; y: number | null }>) =>
+  (await request<{ entries: CodexEntry[] }>(`/bibles/${bibleId}/codex/map/pins`, json("PUT", { pins }))).entries;
 
 export const removeMap = (bibleId: string) =>
   request<{ map: null }>(`/bibles/${bibleId}/codex/map`, { method: "DELETE" });

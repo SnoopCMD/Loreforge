@@ -6,8 +6,11 @@ import {
   assertAnthropicMockConsumed,
   installAnthropicMock,
   lastAnthropicPrompt,
+  lastAnthropicRequest,
   mockAnthropicScene,
+  mockAnthropicText,
 } from "./anthropic-mock";
+import { normalizeLayout } from "../src/codex/maplayout";
 
 const BASE = "http://loreforge.test";
 
@@ -180,5 +183,60 @@ describe("carte de l'univers", () => {
     expect(lastAnthropicPrompt()).toContain(
       "OUVERTURE IMPOSÉE : la scène 1 se passe à « Le Gué gris » (Un passage noyé de brume.)",
     );
+  });
+
+  it("dispose les lieux du codex, puis pose toutes les épingles d'un coup", async () => {
+    const cookie = await login("carte-gen@example.com");
+    const bibleId = ((await (await api(cookie, "", "POST", { markdown: "# Îles\n\nTexte." })).json()) as {
+      id: string;
+    }).id;
+    expect((await api(cookie, `/${bibleId}/codex/map/layout`, "POST", {})).status).toBe(400);
+
+    const mk = async (name: string, summary: string) =>
+      ((await (await api(cookie, `/${bibleId}/codex`, "POST", { kind: "location", name, summary })).json()) as {
+        entry: Entry;
+      }).entry;
+    const port = await mk("Port-Sel", "Le grand port, à l'ouest.");
+    const pic = await mk("Pic Noir", "Montagne au nord.");
+    await api(cookie, `/${bibleId}/codex`, "POST", { kind: "character", name: "Odran" });
+
+    mockAnthropicText(
+      JSON.stringify({
+        shape: "archipelago",
+        places: [
+          { id: port.id, x: 0.1, y: 0.5, terrain: "coast" },
+          { id: pic.id, x: 0.12, y: 0.51, terrain: "mountain" },
+          { id: "inconnu", x: 0.5, y: 0.5, terrain: "plain" },
+        ],
+      }),
+    );
+    const res = await api(cookie, `/${bibleId}/codex/map/layout`, "POST", {});
+    expect(res.status).toBe(200);
+    const { layout } = (await res.json()) as {
+      layout: { shape: string; places: Array<{ id: string; x: number; y: number; terrain: string }> };
+    };
+    expect(layout.shape).toBe("archipelago");
+    expect(layout.places.map((p) => p.id).sort()).toEqual([port.id, pic.id].sort());
+    const [a, b] = layout.places;
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(0.07);
+    const sent = JSON.stringify(lastAnthropicRequest());
+    expect(sent).toContain("Port-Sel");
+    expect(sent).not.toContain("Odran");
+
+    const pins = await api(cookie, `/${bibleId}/codex/map/pins`, "PUT", {
+      pins: layout.places.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+    });
+    expect(pins.status).toBe(200);
+    const { entries } = (await pins.json()) as { entries: Entry[] };
+    expect(entries.every((e) => e.map_pos)).toBe(true);
+    expect((await api(cookie, `/${bibleId}/codex/map/pins`, "PUT", { pins: [{ id: port.id, x: 3, y: 0 }] })).status).toBe(400);
+  });
+
+  it("répare une disposition : forme inconnue, terrain inconnu, bords", () => {
+    const l = normalizeLayout(
+      { shape: "donut", places: [{ id: "a", x: -1, y: 2, terrain: "lava" }, { id: "a", x: 0.5, y: 0.5, terrain: "plain" }] },
+      new Set(["a"]),
+    );
+    expect(l).toEqual({ shape: "continent", places: [{ id: "a", x: 0.06, y: 0.94, terrain: "plain" }] });
   });
 });

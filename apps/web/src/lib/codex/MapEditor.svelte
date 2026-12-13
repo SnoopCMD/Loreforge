@@ -13,6 +13,7 @@
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import { KIND_LOOK } from "./kinds";
+  import MapGenerator from "./MapGenerator.svelte";
 
   // Atelier, volet Carte (R5) : l'auteur importe l'image de son monde et y
   // pose ses lieux. Les positions sont en fraction de l'image : elles tiennent
@@ -56,6 +57,8 @@
   let fileInput = $state<HTMLInputElement | null>(null);
   let stage = $state<HTMLDivElement | null>(null);
   let confirmRemove = $state(false);
+  let generating = $state(false);
+  const canGenerate = $derived(locations.some((l) => l.status === "canon"));
 
   // ── Image ──
   async function onFile(files: FileList | null) {
@@ -183,12 +186,17 @@
       <span class="glyph" aria-hidden="true"><Icon name="map" size={30} /></span>
       <h2>Donnez une carte à votre monde.</h2>
       <p>
-        Importez l'image de votre territoire (PNG, JPEG ou WebP, 10 Mo maximum), puis posez-y vos lieux. En jeu, le
-        joueur la découvrira peu à peu, à mesure qu'il visite les lieux.
+        Générez-la d'après les lieux de votre codex, ou importez votre propre image (PNG, JPEG ou WebP, 10 Mo
+        maximum). En jeu, le joueur la découvrira peu à peu, à mesure qu'il visite les lieux.
       </p>
-      <Button size="lg" onclick={() => fileInput?.click()} disabled={busy}>
-        <Icon name="upload" size={18} /> {busy ? "Envoi…" : "Importer une carte"}
-      </Button>
+      <div class="empty-actions">
+        <Button size="lg" onclick={() => (generating = true)} disabled={busy || !canGenerate}>
+          <Icon name="wand" size={18} /> Générer depuis le codex
+        </Button>
+        <Button size="lg" variant="secondary" onclick={() => fileInput?.click()} disabled={busy}>
+          <Icon name="upload" size={18} /> {busy ? "Envoi…" : "Importer une image"}
+        </Button>
+      </div>
       {#if locations.length === 0}
         <p class="hint">Ce codex n'a pas encore de lieux : créez-en depuis le volet Fiches.</p>
       {/if}
@@ -210,6 +218,9 @@
               <Button size="sm" variant="ghost" onclick={() => (confirmRemove = false)}>Non</Button>
               <Button size="sm" variant="danger" onclick={dropMap} disabled={busy}>Retirer</Button>
             {:else}
+              <Button size="sm" variant="ghost" onclick={() => (generating = true)} disabled={busy || !canGenerate}>
+                <Icon name="wand" size={15} /> Générer
+              </Button>
               <Button size="sm" variant="ghost" onclick={() => fileInput?.click()} disabled={busy}>
                 <Icon name="image" size={15} /> {busy ? "Envoi…" : "Changer l'image"}
               </Button>
@@ -310,7 +321,27 @@
   {/if}
 </section>
 
+{#if generating}
+  <MapGenerator
+    {bibleId}
+    {entries}
+    replacing={Boolean(map)}
+    onclose={() => (generating = false)}
+    ondone={(m, located) => {
+      onmap(m);
+      for (const e of located) onsaved(e);
+      generating = false;
+    }}
+  />
+{/if}
+
 <style>
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--lf-space-2);
+  }
   .map-editor {
     margin-top: var(--lf-space-4);
   }
