@@ -29,13 +29,17 @@
   });
 
   // Le brouillard : un calque voilé, percé d'une clairière par lieu visité.
-  const fogMask = $derived(
-    known.length
-      ? known
-          .map((e) => `radial-gradient(circle 13cqw at ${e.map_pos!.x * 100}% ${e.map_pos!.y * 100}%, transparent 35%, #000 100%)`)
-          .join(", ")
-      : "",
-  );
+  // Les rayons sont en % de l'image : une clairière reste ronde quelle que
+  // soit sa forme (portrait ou paysage), d'où le rapport largeur/hauteur.
+  let ratio = $state(1);
+  const fogMask = $derived.by(() => {
+    if (!known.length) return "";
+    const rx = 15;
+    const ry = rx * ratio;
+    return known
+      .map((e) => `radial-gradient(ellipse ${rx}% ${ry}% at ${e.map_pos!.x * 100}% ${e.map_pos!.y * 100}%, transparent 35%, #000 100%)`)
+      .join(", ");
+  });
 
   let selectedId = $state<string | null>(null);
   const selected = $derived(known.find((e) => e.id === selectedId) ?? null);
@@ -46,7 +50,15 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="stage" onclick={() => (selectedId = null)}>
     <div class="canvas">
-    <img src={game.worldMap?.image_url} alt="Carte de l'univers" draggable="false" />
+    <img
+      src={game.worldMap?.image_url}
+      alt="Carte de l'univers"
+      draggable="false"
+      onload={(e) => {
+        const img = e.currentTarget as HTMLImageElement;
+        if (img.naturalHeight) ratio = img.naturalWidth / img.naturalHeight;
+      }}
+    />
     <div class="fog" style={fogMask ? `mask-image: ${fogMask}; -webkit-mask-image: ${fogMask}` : ""}></div>
     <svg class="routes" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       {#each routes as r (r.id)}
@@ -116,15 +128,21 @@
     background: var(--lf-surface);
     user-select: none;
   }
+  /* Le calque des épingles épouse EXACTEMENT l'image : une carte en portrait,
+     bornée en hauteur, ne doit pas laisser de marges où les positions
+     dériveraient. */
   .canvas {
     position: relative;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 auto;
   }
   .canvas > img {
     display: block;
-    width: 100%;
-    height: auto;
+    max-width: 100%;
     max-height: 70vh;
-    object-fit: contain;
+    width: auto;
+    height: auto;
   }
   .fog {
     position: absolute;
