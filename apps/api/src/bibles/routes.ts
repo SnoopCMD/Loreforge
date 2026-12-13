@@ -144,15 +144,59 @@ bibles.post("/", async (c) => {
 });
 
 // GET /api/bibles — bibliothèque de l'utilisateur (sans canon_md).
+// Chaque carte porte aussi de quoi s'afficher sans N requêtes de plus : une
+// couverture (première image des tableaux d'ambiance) et l'indice de richesse.
 bibles.get("/", async (c) => {
   const user = c.get("user");
   const { results } = await c.env.DB.prepare(
-    `SELECT * FROM bibles WHERE user_id = ? ORDER BY updated_at DESC`,
+    `SELECT b.*,
+            rs.global AS rs_global, rs.cosmology AS rs_cosmology,
+            rs.characters AS rs_characters, rs.plots AS rs_plots,
+            rs.tone AS rs_tone, rs.geography AS rs_geography,
+            (SELECT mi.moodboard_id || '/images/' || mi.id
+               FROM moodboard_images mi
+               JOIN bible_moodboards bm ON bm.id = mi.moodboard_id
+              WHERE mi.bible_id = b.id
+              ORDER BY bm.sort_order, bm.created_at, mi.sort_order, mi.created_at
+              LIMIT 1) AS cover_path
+     FROM bibles b
+     LEFT JOIN richness_scores rs ON rs.bible_id = b.id
+     WHERE b.user_id = ? ORDER BY b.updated_at DESC`,
   )
     .bind(user.id)
-    .all<BibleRow>();
-  return c.json({ bibles: results.map((row) => toPublic(row, false)) });
+    .all<BibleListRow>();
+  return c.json({
+    bibles: results.map((row) => ({
+      ...toPublic(row, false),
+      cover_url: row.cover_path
+        ? `/api/bibles/${row.id}/moodboards/${row.cover_path}/file`
+        : null,
+      richness:
+        row.rs_global === null
+          ? null
+          : {
+              global: row.rs_global,
+              scores: {
+                cosmology: row.rs_cosmology,
+                characters: row.rs_characters,
+                plots: row.rs_plots,
+                tone: row.rs_tone,
+                geography: row.rs_geography,
+              },
+            },
+    })),
+  });
 });
+
+type BibleListRow = BibleRow & {
+  rs_global: number | null;
+  rs_cosmology: number | null;
+  rs_characters: number | null;
+  rs_plots: number | null;
+  rs_tone: number | null;
+  rs_geography: number | null;
+  cover_path: string | null;
+};
 
 // GET /api/bibles/:id — détail complet (canon_md + tone_profile).
 bibles.get("/:id", async (c) => {

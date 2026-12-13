@@ -458,7 +458,9 @@ describe("lot 8.3 — l'état de jeu appartient à chaque personnage", () => {
       await post(hote, `/api/sessions/${sessionId}/turn`, {
         player_input: "j'observe",
       });
-      mockAnthropicStream(["La suite. Que faites-vous ?"]);
+      // Fin de tour à options : sans elles, le garde-fou relance le modèle
+      // (appel non mocké) et `envoye` capturerait la relance, pas le tour.
+      mockAnthropicStream(["La suite.\n\n- J'avance.\n- Je recule."]);
       await (
         await post(joueur, `/api/sessions/${sessionId}/turn`, {
           player_input: "je guette",

@@ -19,6 +19,12 @@ export interface AnthropicRequest {
 }
 
 let lastRequest: AnthropicRequest | null = null;
+let unmockedCalls = 0;
+
+/** Appels Anthropic partis sans réponse mockée (servis en erreur 400). */
+export function unmockedAnthropicCalls(): number {
+  return unmockedCalls;
+}
 
 export function installAnthropicMock(): void {
   if (installed) return;
@@ -37,7 +43,18 @@ export function installAnthropicMock(): void {
     if (url.startsWith(ANTHROPIC_ORIGIN)) {
       const next = queue.shift();
       if (!next) {
-        throw new Error(`appel Anthropic non mocké : ${url}`);
+        // Un appel imprévu (typiquement la relance best-effort de fin de
+        // tour) reçoit une vraie erreur d'API, non rejouable. Lever ici
+        // produisait, selon le timing, un rejet non géré dans le SDK : la
+        // CI tombait au hasard sur des tests pourtant verts.
+        unmockedCalls++;
+        return new Response(
+          JSON.stringify({
+            type: "error",
+            error: { type: "invalid_request_error", message: `appel Anthropic non mocké : ${url}` },
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
       }
       // Le SDK envoie "stream": true pour messages.stream — le mock sert
       // alors du SSE, sinon du JSON, quel que soit le mock* utilisé.

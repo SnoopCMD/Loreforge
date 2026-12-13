@@ -19,6 +19,18 @@ export const auth = new Hono<AppEnv>();
 
 type Ctx = Context<AppEnv>;
 
+/** Hôte de développement local (localhost, loopback, *.localhost, *.test). */
+export function isLocalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return (
+    h === "localhost" ||
+    h === "127.0.0.1" ||
+    h === "[::1]" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".test")
+  );
+}
+
 /** Crée une session en D1 et pose le cookie httpOnly. */
 async function openSession(c: Ctx, userId: string): Promise<void> {
   const now = Date.now();
@@ -153,7 +165,9 @@ auth.post("/magic-link", async (c) => {
   const link = new URL("/api/auth/callback", c.req.url);
   link.searchParams.set("token", token);
 
-  if (c.env.ENVIRONMENT === "development") {
+  // Double garde : même avec ENVIRONMENT mal configuré, le lien n'est
+  // renvoyé dans la réponse que sur un hôte local (sinon : prise de compte).
+  if (c.env.ENVIRONMENT === "development" && isLocalHost(link.hostname)) {
     // Pas d'envoi d'email en dev : le lien est renvoyé directement.
     return c.json({ ok: true, dev_link: link.toString() });
   }

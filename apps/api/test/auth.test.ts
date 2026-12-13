@@ -116,3 +116,27 @@ describe("auth magic-link", () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe("auth magic-link : lien jamais exposé hors hôte local", () => {
+  it("ne renvoie pas dev_link sur un hôte public, même en development", async () => {
+    const res = await SELF.fetch("https://loreforge.example.com/api/auth/magic-link", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "public-host@example.com" }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.ok).toBe(true);
+    expect(body).not.toHaveProperty("dev_link");
+  });
+
+  it("reconnaît les hôtes de développement", async () => {
+    const { isLocalHost } = await import("../src/auth/routes");
+    for (const h of ["localhost", "127.0.0.1", "[::1]", "app.localhost", "loreforge.test"]) {
+      expect(isLocalHost(h)).toBe(true);
+    }
+    for (const h of ["loreforge-api.t-coumond.workers.dev", "example.com", "localhost.evil.com"]) {
+      expect(isLocalHost(h)).toBe(false);
+    }
+  });
+});

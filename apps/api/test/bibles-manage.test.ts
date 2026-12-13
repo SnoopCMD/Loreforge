@@ -296,3 +296,41 @@ describe("sections du canon (@app/core)", () => {
     expect(buildCanonFromSections(doc)).toBe("# T\n\n## B\n\nb\n\n## A\n\na\n");
   });
 });
+
+describe("GET /api/bibles (cartes de bibliothèque)", () => {
+  it("porte la couverture et l'indice de richesse, null sans eux", async () => {
+    const cookie = await login("library-cards@example.com");
+    const nue = await createBible(cookie, "# Sans Ambiance\n\nLore.");
+    const ornee = await createBible(cookie, "# Avec Ambiance\n\nLore.");
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO bible_moodboards (id, bible_id, title, sort_order, created_at, updated_at)
+         VALUES ('mb-1', ?, 'Ambiance', 0, ?, ?)`,
+      ).bind(ornee.id, now, now),
+      env.DB.prepare(
+        `INSERT INTO moodboard_images (id, moodboard_id, bible_id, r2_key, content_type, size_bytes, sort_order, created_at)
+         VALUES ('img-2', 'mb-1', ?, 'k2', 'image/png', 1, 1, ?),
+                ('img-1', 'mb-1', ?, 'k1', 'image/png', 1, 0, ?)`,
+      ).bind(ornee.id, now, ornee.id, now),
+      env.DB.prepare(
+        `INSERT INTO richness_scores (bible_id, cosmology, characters, plots, tone, geography, global, gaps_json, computed_at)
+         VALUES (?, 9, 6, 8, 5, 4, 7, '[]', ?)`,
+      ).bind(ornee.id, now),
+    ]);
+
+    const res = await SELF.fetch(`${BASE}/api/bibles`, { headers: { cookie } });
+    const { bibles } = (await res.json()) as {
+      bibles: Array<{ id: string; cover_url: string | null; richness: unknown }>;
+    };
+    const a = bibles.find((b) => b.id === nue.id)!;
+    const b = bibles.find((b) => b.id === ornee.id)!;
+    expect(a.cover_url).toBeNull();
+    expect(a.richness).toBeNull();
+    expect(b.cover_url).toBe(`/api/bibles/${ornee.id}/moodboards/mb-1/images/img-1/file`);
+    expect(b.richness).toEqual({
+      global: 7,
+      scores: { cosmology: 9, characters: 6, plots: 8, tone: 5, geography: 4 },
+    });
+  });
+});
