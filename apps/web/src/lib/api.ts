@@ -79,7 +79,9 @@ const MESSAGES: Record<string, string> = {
   no_locations: "Ce codex n'a pas encore de lieu validé à placer sur une carte.",
   layout_failed: "Le cartographe n'a pas pu lire vos lieux. Réessayez.",
   paint_failed: "Le peintre n'a pas pu repeindre la carte. Réessayez.",
-  paint_quota: "Limite de peintures atteinte pour aujourd'hui (20). Revenez demain.",
+  image_quota: "Limite d'images générées atteinte pour aujourd'hui (30). Revenez demain.",
+  image_failed: "L'image n'a pas pu être générée. Réessayez.",
+  invalid_style: "Ce style visuel est trop long.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -223,6 +225,8 @@ export interface Codex {
   entries: CodexEntry[];
   links: CodexLink[];
   map: WorldMap | null;
+  /** Style visuel de l'univers (R5) : repris par toutes les images générées. */
+  art_style: string | null;
 }
 
 export type CodexEntryInput = Partial<
@@ -245,9 +249,22 @@ export async function paintMap(bibleId: string, draft: Blob, width: number, heig
   form.append("file", new File([draft], "dessin.jpg", { type: draft.type || "image/jpeg" }));
   form.append("width", String(width));
   form.append("height", String(height));
+  return requestBlob(`/bibles/${bibleId}/codex/map/paint`, { method: "POST", body: form });
+}
+
+/** Galerie (R5) : image proposée pour une fiche, sans l'enregistrer. */
+export const generateEntryImage = (bibleId: string, entryId: string) =>
+  requestBlob(`/bibles/${bibleId}/codex/${entryId}/image/generate`, { method: "POST" });
+
+export const setArtStyle = async (bibleId: string, artStyle: string) =>
+  (await request<{ art_style: string | null }>(`/bibles/${bibleId}/codex/style`, json("PUT", { art_style: artStyle })))
+    .art_style;
+
+/** Comme request(), pour une réponse binaire (image générée). */
+async function requestBlob(path: string, init: RequestInit): Promise<Blob> {
   let res: Response;
   try {
-    res = await fetch(`/api/bibles/${bibleId}/codex/map/paint`, { method: "POST", body: form, credentials: "same-origin" });
+    res = await fetch("/api" + path, { credentials: "same-origin", ...init });
   } catch {
     throw new ApiError("network", 0);
   }

@@ -8,6 +8,8 @@ export interface BibleRow {
   r2_key: string | null;
   canon_md: string | null;
   tone_profile: string | null;
+  /** Style visuel des images générées (R5) ; absent avant la migration 0015. */
+  art_style?: string | null;
   status: string;
   created_at: number;
   updated_at: number;

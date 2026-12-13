@@ -13,15 +13,19 @@ export const PAINT_INPUT_MAX_SIDE = 504;
 export const PAINT_INPUT_MAX_BYTES = 2 * 1024 * 1024;
 /** Côté long de l'image peinte (≈ 1,3 Mpx pour un format 7:5). */
 export const PAINT_OUTPUT_LONG_SIDE = 1344;
-/** Garde-fou de coût : peintures par auteur et par jour. */
-export const MAX_PAINTS_PER_DAY = 20;
+/** Garde-fou de coût : images générées (cartes peintes, portraits, décors…)
+ *  par auteur et par jour, tous usages confondus. */
+export const MAX_IMAGES_PER_DAY = 30;
 
-const STYLE = [
-  "Repaint image 0 as a richly detailed, hand-painted fantasy world map, like a",
-  "cherished illustrated atlas: aged parchment, watercolour washes and fine ink",
+/** Style par défaut quand l'auteur n'a rien précisé. */
+const DEFAULT_MAP_STYLE = [
+  "a cherished illustrated atlas: aged parchment, watercolour washes and fine ink",
   "linework, softly shaded mountain ranges drawn as peaks, forests as tree",
   "canopies, rivers and lakes, deep blue seas with subtle wave hatching and a",
-  "gentle vignette.",
+  "gentle vignette",
+].join(" ");
+
+const KEEP_GEOGRAPHY = [
   "Keep EXACTLY the same composition: the same coastlines, islands, seas, lakes,",
   "mountains, forests and marshes, at the same positions and the same scale.",
   "Do not add, move or remove landmasses.",
@@ -31,15 +35,21 @@ const STYLE = [
 export interface PaintRequest {
   /** Titre de l'univers : donne un peu de couleur au pinceau. */
   title: string;
-  /** Ambiance libre (facultatif), en quelques mots. */
-  mood?: string;
+  /** Style visuel de l'univers (réglé dans la galerie), facultatif. */
+  artStyle?: string | null;
 }
 
-export function buildPaintPrompt({ title, mood }: PaintRequest): string {
-  const flavour = [`The world is called "${title.slice(0, 80)}".`];
-  const m = mood?.trim().slice(0, 160);
-  if (m) flavour.push(`Mood and palette: ${m}.`);
-  return `${STYLE} ${flavour.join(" ")}`;
+export function buildPaintPrompt({ title, artStyle }: PaintRequest): string {
+  const style = cleanArtStyle(artStyle);
+  const look = style
+    ? `Repaint image 0 as a richly detailed illustrated map of this world, in this visual style: ${style}.`
+    : `Repaint image 0 as a richly detailed, hand-painted world map, like ${DEFAULT_MAP_STYLE}.`;
+  return `${look} ${KEEP_GEOGRAPHY} The world is called "${title.slice(0, 80)}".`;
+}
+
+export const MAX_ART_STYLE = 300;
+export function cleanArtStyle(raw: unknown): string {
+  return typeof raw === "string" ? raw.replace(/\s+/g, " ").trim().slice(0, MAX_ART_STYLE) : "";
 }
 
 /** Taille de sortie : même rapport que le dessin, côtés multiples de 16. */
@@ -72,5 +82,42 @@ export function base64ToBytes(b64: string): Uint8Array {
 }
 
 /** Clé KV du compteur quotidien d'un auteur. */
-export const paintQuotaKey = (userId: string, now = Date.now()) =>
-  `mappaint:${userId}:${new Date(now).toISOString().slice(0, 10)}`;
+export const imageQuotaKey = (userId: string, now = Date.now()) =>
+  `aiimg:${userId}:${new Date(now).toISOString().slice(0, 10)}`;
+
+/** Lit le compteur du jour : renvoie de quoi le décompter après un succès,
+ *  ou null si le quota est atteint. */
+export async function takeImageQuota(
+  kv: KVNamespace,
+  userId: string,
+): Promise<{ left: number; commit: () => Promise<void> } | null> {
+  const key = imageQuotaKey(userId);
+  const used = Number((await kv.get(key)) ?? 0);
+  if (used >= MAX_IMAGES_PER_DAY) return null;
+  return {
+    left: MAX_IMAGES_PER_DAY - used - 1,
+    commit: () => kv.put(key, String(used + 1), { expirationTtl: 2 * 24 * 3600 }),
+  };
+}
+
+/** Appel FLUX.2 klein (multipart), image décodée et typée, ou une erreur. */
+export async function runImageModel(
+  ai: unknown,
+  fields: { prompt: string; width: number; height: number; image?: Blob },
+): Promise<{ bytes: Uint8Array; type: string }> {
+  const body = new FormData();
+  body.append("prompt", fields.prompt);
+  if (fields.image) body.append("input_image_0", fields.image);
+  body.append("width", String(fields.width));
+  body.append("height", String(fields.height));
+  // FormData n'expose ni son corps ni sa frontière : on passe par Response.
+  const multipart = new Response(body);
+  const out = (await (ai as { run: (model: string, input: unknown) => Promise<unknown> }).run(MAP_PAINT_MODEL, {
+    multipart: { body: multipart.body, contentType: multipart.headers.get("content-type") },
+  })) as { image?: string } | null;
+  if (!out?.image) throw new Error("réponse sans image");
+  const bytes = base64ToBytes(out.image);
+  const type = sniffImageType(bytes);
+  if (!type) throw new Error("format d'image inconnu");
+  return { bytes, type };
+}

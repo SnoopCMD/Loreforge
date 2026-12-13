@@ -2,7 +2,7 @@
 
 import { env, SELF } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildPaintPrompt, paintSize, sniffImageType, MAX_PAINTS_PER_DAY } from "../src/codex/mappaint";
+import { buildPaintPrompt, paintSize, sniffImageType, MAX_IMAGES_PER_DAY } from "../src/codex/mappaint";
 
 const BASE = "http://loreforge.test";
 const JPEG_B64 = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4));
@@ -60,12 +60,15 @@ describe("peinture de la carte", () => {
     expect(paintSize(NaN, 0)).toEqual({ width: 1344, height: 960 });
   });
 
-  it("demande de garder la géographie, sans texte", () => {
-    const p = buildPaintPrompt({ title: "Marches grises", mood: "brumes froides" });
+  it("demande de garder la géographie, sans texte, dans le style de l'univers", () => {
+    const p = buildPaintPrompt({ title: "Marches grises", artStyle: "  néon,   science-fiction rétro " });
     expect(p).toMatch(/same coastlines/);
     expect(p).toMatch(/No text/);
     expect(p).toContain("Marches grises");
-    expect(p).toContain("brumes froides");
+    expect(p).toContain("néon, science-fiction rétro");
+    expect(p).not.toMatch(/parchment/);
+    // Sans style : l'atlas sur parchemin par défaut.
+    expect(buildPaintPrompt({ title: "X" })).toMatch(/parchment/);
   });
 
   it("reconnaît le format de l'image rendue", () => {
@@ -89,7 +92,7 @@ describe("peinture de la carte", () => {
     const res = await paint(cookie, bibleId);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/jpeg");
-    expect(res.headers.get("x-paints-left")).toBe(String(MAX_PAINTS_PER_DAY - 1));
+    expect(res.headers.get("x-images-left")).toBe(String(MAX_IMAGES_PER_DAY - 1));
     expect(new Uint8Array(await res.arrayBuffer())[0]).toBe(0xff);
     expect(calls).toHaveLength(1);
     expect(calls[0].model).toBe("@cf/black-forest-labs/flux-2-klein-9b");
@@ -112,7 +115,7 @@ describe("peinture de la carte", () => {
 
     const day = new Date().toISOString().slice(0, 10);
     const me = (await (await SELF.fetch(`${BASE}/api/auth/me`, { headers: { cookie } })).json()) as { user: { id: string } };
-    await env.CACHE.put(`mappaint:${me.user.id}:${day}`, String(MAX_PAINTS_PER_DAY));
+    await env.CACHE.put(`aiimg:${me.user.id}:${day}`, String(MAX_IMAGES_PER_DAY));
     const res = await paint(cookie, bibleId);
     expect(res.status).toBe(429);
     expect(calls).toHaveLength(0);

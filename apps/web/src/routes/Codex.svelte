@@ -15,6 +15,7 @@
   } from "../lib/api";
   import EntrySheet from "../lib/codex/EntrySheet.svelte";
   import MapEditor from "../lib/codex/MapEditor.svelte";
+  import Gallery from "../lib/codex/Gallery.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -40,12 +41,16 @@
   }
   void load();
 
-  // ── Volet : les fiches, ou la carte du monde (R5) ──
-  let view = $state<"cards" | "map">(location.hash.endsWith("/carte") ? "map" : "cards");
-  function setView(v: "cards" | "map") {
+  // ── Volet : les fiches, la carte du monde ou la galerie d'images (R5) ──
+  type View = "cards" | "map" | "gallery";
+  const VIEW_PATH: Record<View, string> = { cards: "", map: "/codex/carte", gallery: "/codex/galerie" };
+  let view = $state<View>(
+    location.hash.endsWith("/carte") ? "map" : location.hash.endsWith("/galerie") ? "gallery" : "cards",
+  );
+  function setView(v: View) {
     view = v;
     // Garde le volet au rechargement, sans empiler d'historique.
-    history.replaceState(null, "", `#/univers/${id}${v === "map" ? "/codex/carte" : ""}`);
+    history.replaceState(null, "", `#/univers/${id}${VIEW_PATH[v]}`);
   }
 
   // ── Filtres ──
@@ -244,9 +249,24 @@
         <Icon name="map" size={16} /> Carte
         {#if !codex.map}<span class="new">nouveau</span>{/if}
       </button>
+      <button role="tab" aria-selected={view === "gallery"} class:on={view === "gallery"} onclick={() => setView("gallery")}>
+        <Icon name="image" size={16} /> Galerie
+      </button>
     </div>
 
-    {#if view === "map"}
+    {#if view === "gallery"}
+      <Gallery
+        bibleId={id}
+        kinds={codex.kinds}
+        {entries}
+        map={codex.map}
+        artStyle={codex.art_style}
+        onstyle={(st) => codex && (codex.art_style = st)}
+        onsaved={replaceEntry}
+        onselect={(eid) => (selectedId = eid)}
+        onmap={() => setView("map")}
+      />
+    {:else if view === "map"}
       <MapEditor
         bibleId={id}
         map={codex.map}

@@ -32,15 +32,15 @@ import {
   type EntryRow,
 } from "./db";
 import { extractCodex, type ExtractedEntry } from "./extract";
+import { buildEntityImagePrompt, entityImageSize } from "./entityart";
 import {
-  base64ToBytes,
   buildPaintPrompt,
-  MAP_PAINT_MODEL,
-  MAX_PAINTS_PER_DAY,
+  cleanArtStyle,
+  MAX_ART_STYLE,
   PAINT_INPUT_MAX_BYTES,
-  paintQuotaKey,
   paintSize,
-  sniffImageType,
+  runImageModel,
+  takeImageQuota,
 } from "./mappaint";
 import {
   buildMapLayoutMessage,
@@ -104,8 +104,34 @@ codex.get("/:id/codex", async (c) => {
     entries: entries.map(toPublicEntry),
     links: links.map(toPublicLink),
     map: toPublicMap(map),
+    art_style: bible.art_style ?? null,
   });
 });
+
+// PUT /:id/codex/style — style visuel de l'univers (R5) : repris par toutes
+// les images générées (portraits, décors, objets, peinture de la carte).
+codex.put("/:id/codex/style", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  if (!body || (typeof body.art_style !== "string" && body.art_style !== null)) {
+    return c.json({ error: "invalid_style" }, 400);
+  }
+  if (typeof body.art_style === "string" && body.art_style.length > MAX_ART_STYLE * 2) {
+    return c.json({ error: "invalid_style" }, 400);
+  }
+  const style = cleanArtStyle(body.art_style) || null;
+  await c.env.DB.prepare(`UPDATE bibles SET art_style = ? WHERE id = ?`).bind(style, bible.id).run();
+  return c.json({ art_style: style });
+});
+
+/** Envoie une image générée au navigateur, sans l'enregistrer : l'auteur la
+ *  regarde d'abord, et ne la garde que s'il le veut (PUT …/image ou …/map). */
+function generatedImage(bytes: Uint8Array, type: string, left: number): Response {
+  return new Response(bytes, {
+    headers: { "content-type": type, "cache-control": "no-store", "x-images-left": String(left) },
+  });
+}
 
 // ── Carte de l'univers (R5) : une image par bible, épingles sur les lieux ──
 // Déclarées AVANT /:id/codex/:eid, qui sinon prendrait « map » pour un id.
@@ -228,41 +254,23 @@ codex.post("/:id/codex/map/paint", async (c) => {
   if (!isSupportedType(bareType(file.type || ""))) return c.json({ error: "unsupported_type" }, 400);
   if (file.size > PAINT_INPUT_MAX_BYTES) return c.json({ error: "image_too_large" }, 413);
 
-  const quotaKey = paintQuotaKey(c.get("user").id);
-  const used = Number((await c.env.CACHE.get(quotaKey)) ?? 0);
-  if (used >= MAX_PAINTS_PER_DAY) return c.json({ error: "paint_quota" }, 429);
+  const quota = await takeImageQuota(c.env.CACHE, c.get("user").id);
+  if (!quota) return c.json({ error: "image_quota" }, 429);
 
   const size = paintSize(Number(form["width"]), Number(form["height"]));
-  const body = new FormData();
-  body.append("prompt", buildPaintPrompt({ title: bible.title, mood: String(form["mood"] ?? "") }));
-  body.append("input_image_0", file);
-  body.append("width", String(size.width));
-  body.append("height", String(size.height));
-  // FormData n'expose ni son corps ni sa frontière : on passe par Response.
-  const multipart = new Response(body);
-
-  let out: { image?: string } | null;
   try {
-    const ai = c.env.AI as unknown as { run: (model: string, input: unknown) => Promise<unknown> };
-    out = (await ai.run(MAP_PAINT_MODEL, {
-      multipart: { body: multipart.body, contentType: multipart.headers.get("content-type") },
-    })) as { image?: string } | null;
+    const { bytes, type } = await runImageModel(c.env.AI, {
+      prompt: buildPaintPrompt({ title: bible.title, artStyle: bible.art_style }),
+      image: file,
+      ...size,
+    });
+    await quota.commit();
+    console.log(`[codex] carte peinte : ${size.width}×${size.height}, ${bytes.length} o`);
+    return generatedImage(bytes, type, quota.left);
   } catch (err) {
     console.error("[codex] peinture de carte échouée :", err);
     return c.json({ error: "paint_failed" }, 502);
   }
-  if (!out?.image) {
-    console.error("[codex] peinture de carte : réponse sans image");
-    return c.json({ error: "paint_failed" }, 502);
-  }
-  const bytes = base64ToBytes(out.image);
-  const type = sniffImageType(bytes);
-  if (!type) return c.json({ error: "paint_failed" }, 502);
-  await c.env.CACHE.put(quotaKey, String(used + 1), { expirationTtl: 2 * 24 * 3600 });
-  console.log(`[codex] carte peinte : ${size.width}×${size.height}, ${bytes.length} o`);
-  return new Response(bytes, {
-    headers: { "content-type": type, "cache-control": "no-store", "x-paints-left": String(MAX_PAINTS_PER_DAY - used - 1) },
-  });
 });
 
 // PUT /:id/codex/map/pins — pose (ou retire, pos null) plusieurs épingles d'un
@@ -490,6 +498,36 @@ codex.put("/:id/codex/:eid/image", async (c) => {
   return c.json({
     entry: toPublicEntry({ ...row, image_r2_key: key, image_content_type: contentType, updated_at: now }),
   });
+});
+
+// POST /:id/codex/:eid/image/generate — image proposée pour une fiche
+// (portrait, décor, objet…), d'après sa description et le style de l'univers.
+codex.post("/:id/codex/:eid/image/generate", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  if (!c.env.AI) return c.json({ error: "ai_unavailable" }, 503);
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid"));
+  if (!row) return c.json({ error: "entry_not_found" }, 404);
+  const quota = await takeImageQuota(c.env.CACHE, c.get("user").id);
+  if (!quota) return c.json({ error: "image_quota" }, 429);
+
+  const entry = toPublicEntry(row);
+  const size = entityImageSize(row.kind);
+  try {
+    const { bytes, type } = await runImageModel(c.env.AI, {
+      prompt: buildEntityImagePrompt(
+        { kind: row.kind, name: row.name, summary: row.summary, body_md: row.body_md, fields: entry.fields },
+        { title: bible.title, artStyle: bible.art_style },
+      ),
+      ...size,
+    });
+    await quota.commit();
+    console.log(`[codex] image générée (${row.kind}) : ${size.width}×${size.height}, ${bytes.length} o`);
+    return generatedImage(bytes, type, quota.left);
+  } catch (err) {
+    console.error("[codex] génération d'image échouée :", err);
+    return c.json({ error: "image_failed" }, 502);
+  }
 });
 
 codex.get("/:id/codex/:eid/image", async (c) => {
