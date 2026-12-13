@@ -2417,6 +2417,11 @@ export class GameSession extends DurableObject<Env> {
         await this.ctx.storage.put("scene_refs", refs);
         console.log(`[game-session] scène reliée ${meta.sessionId} :`, {
           lieu: refs.location ? Boolean(refs.location.id) : null,
+          // Noms restés sans fiche : de quoi juger si le MJ invente ou s'écarte
+          // des noms du codex.
+          sans_fiche: [refs.location, ...refs.present]
+            .filter((r) => r && !r.id)
+            .map((r) => r!.name),
           pnj: `${refs.present.filter((p) => p.id).length}/${refs.present.length}`,
           codex: (await this.ensureCodex(meta.bibleId)).length,
         });

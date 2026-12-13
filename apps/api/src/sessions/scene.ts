@@ -251,7 +251,12 @@ export function normalizeScene(input: unknown): Scene {
     location: nameOrNull(raw.location),
     present: [...new Set(list(raw.present).map((p) => text(p, 80)).filter(Boolean))].slice(0, MAX_PRESENT),
     hotspots,
-    choices,
+    // Un jet suspend le tour de celui qui lance : l'issue fera la suite, ses
+    // options n'ont pas lieu d'être (le modèle en propose parfois quand même).
+    // En solo, toutes ; à une table, seulement celles du lanceur.
+    choices: roll
+      ? choices.filter((g) => roll.character && g.character && g.character !== roll.character)
+      : choices,
     roll,
     patch: {
       souffle: list(patch.souffle)

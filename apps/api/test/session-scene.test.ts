@@ -132,6 +132,27 @@ describe("scene_update — lecture et traduction", () => {
   });
 });
 
+describe("jet et options", () => {
+  const roll = { character: "", reason: "Garder son calme", difficulty: "normal", stance: "", bonuses: [], skills: [] };
+
+  it("retire les options du lanceur quand un jet suspend le tour", () => {
+    expect(normalizeScene(scene({ roll: [roll] })).choices).toEqual([]);
+  });
+
+  it("à une table, garde celles des autres personnages", () => {
+    const n = normalizeScene(
+      scene({
+        roll: [{ ...roll, character: "Naïa" }],
+        choices: [
+          { character: "Naïa", options: ["A", "B"] },
+          { character: "Wei", options: ["C", "D"] },
+        ],
+      }),
+    );
+    expect(n.choices.map((g) => g.character)).toEqual(["Wei"]);
+  });
+});
+
 describe("scene_update tronquée", () => {
   const full = JSON.stringify({
     choices: [{ character: "", options: ["J'interroge Maëlle", "Je traverse"] }],

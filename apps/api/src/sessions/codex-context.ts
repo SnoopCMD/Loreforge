@@ -88,8 +88,38 @@ export function buildLookup(entries: CodexEntry[]): Map<string, CodexEntry> {
   return lookup;
 }
 
-function resolve(lookup: Map<string, CodexEntry>, name: string): EntityRef {
-  const entry = lookup.get(nameKey(name));
+// En deçà, un nom est trop court pour être cherché à l'intérieur d'un autre.
+const MIN_PARTIAL_KEY = 3;
+
+/**
+ * Le MJ précise souvent : « Taverne du Gué, arrière-salle » pour la fiche
+ * « Taverne du Gué », « Haro » pour « Haro Kenji ». À défaut de nom exact, on
+ * accepte qu'un nom du codex soit contenu dans celui de la scène (en mots
+ * entiers) ou l'inverse — parmi les seules entrées du type attendu, et
+ * seulement si une seule correspond : un doute ne relie rien.
+ */
+function partialMatch(key: string, entries: CodexEntry[], kinds: CodexKind[]): CodexEntry | null {
+  const padded = ` ${key} `;
+  const found = new Set<CodexEntry>();
+  for (const entry of entries) {
+    if (!kinds.includes(entry.kind)) continue;
+    for (const name of [entry.name, ...entry.aliases]) {
+      const other = nameKey(name);
+      if (other.length < MIN_PARTIAL_KEY || key.length < MIN_PARTIAL_KEY) continue;
+      if (padded.includes(` ${other} `) || ` ${other} `.includes(padded)) found.add(entry);
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
+
+function resolve(
+  lookup: Map<string, CodexEntry>,
+  entries: CodexEntry[],
+  name: string,
+  kinds: CodexKind[],
+): EntityRef {
+  const key = nameKey(name);
+  const entry = lookup.get(key) ?? partialMatch(key, entries, kinds);
   return { name, id: entry?.id ?? null, kind: entry?.kind ?? null };
 }
 
@@ -97,8 +127,8 @@ function resolve(lookup: Map<string, CodexEntry>, name: string): EntityRef {
 export function resolveSceneRefs(scene: Pick<Scene, "location" | "present">, entries: CodexEntry[]): SceneRefs {
   const lookup = buildLookup(entries);
   return {
-    location: scene.location ? resolve(lookup, scene.location) : null,
-    present: scene.present.map((name) => resolve(lookup, name)),
+    location: scene.location ? resolve(lookup, entries, scene.location, ["location"]) : null,
+    present: scene.present.map((name) => resolve(lookup, entries, name, ["character", "faction"])),
   };
 }
 

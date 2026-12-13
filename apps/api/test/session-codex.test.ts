@@ -60,6 +60,24 @@ describe("codex — fonctions pures", () => {
     expect(refs.present.map((p) => p.id)).toEqual(["pnj-1", null]);
   });
 
+  it("relie un nom précisé ou abrégé, mais jamais un doute", () => {
+    const more: CodexEntry[] = [
+      ...entries,
+      { id: "pnj-2", kind: "character", name: "Haro Kenji", aliases: [], summary: "", body: "", fields: {} },
+      { id: "pnj-3", kind: "character", name: "Haro Sen", aliases: [], summary: "", body: "", fields: {} },
+      { id: "pnj-4", kind: "character", name: "Wei Lan", aliases: [], summary: "", body: "", fields: {} },
+    ];
+    const refs = resolveSceneRefs(
+      { location: "Le Gué gris, rive nord", present: ["Wei", "Haro", "Maëlle"] },
+      more,
+    );
+    expect(refs.location?.id).toBe("loc-1");
+    // Wei : un seul Wei. Haro : deux Haro, on ne choisit pas. Maëlle : prénom de Maëlle Varn.
+    expect(refs.present.map((p) => p.id)).toEqual(["pnj-4", null, "pnj-1"]);
+    // Deux lettres : trop court pour une recherche partielle.
+    expect(resolveSceneRefs({ location: "Lo", present: [] }, [{ ...entries[0], name: "Lo Gris", aliases: [] }]).location?.id).toBeNull();
+  });
+
   it("indexe les noms par type, avec alias et résumé", () => {
     const index = buildCodexIndex(entries);
     expect(index).toContain("Lieux :\n- Le Gué gris (aussi : Gué des Cendres) — Passage à gué");
