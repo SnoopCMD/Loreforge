@@ -33,6 +33,8 @@
     links: CodexLink[];
     /** Images de référence rattachées à cette fiche (galerie, R5). */
     references?: MoodboardImage[];
+    /** Champ à mettre en avant à l'ouverture (zones floues, R5). */
+    focusField?: string | null;
     onsaved: (entry: CodexEntry) => void;
     ondeleted: (id: string) => void;
     onlinks: (links: CodexLink[]) => void;
@@ -40,7 +42,7 @@
     onclose: () => void;
   }
 
-  let { bibleId, entry, kinds, entries, links, references = [], onsaved, ondeleted, onlinks, onselect, onclose }: Props =
+  let { bibleId, entry, kinds, entries, links, references = [], focusField = null, onsaved, ondeleted, onlinks, onselect, onclose }: Props =
     $props();
 
   interface Draft {
@@ -182,6 +184,30 @@
   }
   $effect(() => () => untrack(() => proposal && URL.revokeObjectURL(proposal.url)));
 
+  // Ouverte depuis « Zones floues » : le champ manquant passe au premier plan.
+  let bodyEl = $state<HTMLElement | null>(null);
+  let headEl = $state<HTMLElement | null>(null);
+  let flashed = $state<string | null>(null);
+  $effect(() => {
+    const key = focusField;
+    void entry.id;
+    if (!key) return;
+    const t = setTimeout(() => {
+      if (key === "image") {
+        headEl?.querySelector<HTMLElement>(".visual-actions button")?.focus();
+        flashed = "image";
+      } else {
+        const el = bodyEl?.querySelector<HTMLElement>(`[data-field="${key}"]`);
+        if (!el) return;
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        el.querySelector<HTMLElement>("textarea, input")?.focus({ preventScroll: true });
+        flashed = key;
+      }
+      setTimeout(() => (flashed = null), 1600);
+    }, 340);
+    return () => clearTimeout(t);
+  });
+
   // ── Liens ──
   const byId = $derived(new Map(entries.map((e) => [e.id, e])));
   const outgoing = $derived(links.filter((l) => l.from_id === entry.id));
@@ -223,8 +249,8 @@
 <div class="scrim" transition:fade={{ duration: 180 }} onclick={onclose} aria-hidden="true"></div>
 
 <aside class="sheet" transition:fly={{ x: 40, duration: 320, opacity: 0 }} aria-label="Fiche : {entry.name}">
-  <header class="head" style="--tint: {look.tint}">
-    <div class="visual">
+  <header class="head" style="--tint: {look.tint}" bind:this={headEl}>
+    <div class="visual" class:flash={flashed === "image"}>
       {#if proposal}
         <img src={proposal.url} alt="Proposition pour {entry.name}" />
       {:else if entry.image_url}
@@ -286,13 +312,13 @@
     </div>
   </header>
 
-  <div class="body">
+  <div class="body" bind:this={bodyEl}>
     <label class="field">
       <span class="label">Autres noms <em>séparés par des virgules</em></span>
       <input bind:value={draft.aliases} placeholder="Surnoms, titres, autres graphies…" />
     </label>
 
-    <label class="field">
+    <label class="field" data-field="summary" class:flash={flashed === "summary"}>
       <span class="label">Résumé <em>ce que le Maître de Jeu lit d'abord</em></span>
       <textarea class="story" rows="3" bind:value={draft.summary} maxlength={600} placeholder="Une ou deux phrases : ce que c'est, et pourquoi ça compte."></textarea>
     </label>
@@ -300,7 +326,7 @@
     <div class="fields">
       {#each spec.fields as f (f.key)}
         {@const empty = !(draft.fields[f.key] ?? "").trim()}
-        <label class="field" class:empty>
+        <label class="field" class:empty data-field={f.key} class:flash={flashed === f.key}>
           <span class="label">{f.label}{#if f.type === "list"} <em>un élément par ligne</em>{/if}</span>
           <textarea
             rows={f.type === "list" ? 3 : 2}
@@ -455,6 +481,22 @@
     left: var(--lf-space-3);
     display: flex;
     gap: var(--lf-space-1);
+  }
+  .field.flash,
+  .visual.flash {
+    animation: flash 1.6s ease-out;
+  }
+  @keyframes flash {
+    0%,
+    40% {
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--lf-accent) 55%, transparent);
+    }
+    100% {
+      box-shadow: 0 0 0 3px transparent;
+    }
+  }
+  .field {
+    border-radius: 8px;
   }
   .ref-strip {
     position: absolute;

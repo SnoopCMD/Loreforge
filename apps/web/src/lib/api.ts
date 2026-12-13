@@ -96,6 +96,7 @@ const MESSAGES: Record<string, string> = {
   no_image_in_zip: "Aucune image dans cette archive.",
   invalid_links: "Trop de fiches liées à cette image.",
   invalid_palette: "Cette palette est invalide.",
+  already_decided: "Cet élément a déjà été tranché.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -311,6 +312,27 @@ export const analyzeMoodboard = (bibleId: string, id: string) =>
     `/bibles/${bibleId}/moodboards/${id}/analyze`,
     { method: "POST" },
   );
+// ── Boîte canon (R5) : ce que les parties ont inventé, à trancher ──
+
+export interface CanonProposal {
+  id: string;
+  session_id: string;
+  axis: string;
+  content_md: string;
+  status: "pending" | "accepted" | "rejected";
+  /** auto : invention du MJ · gap : réponse à une zone floue · comment : retour de l'auteur. */
+  source: "auto" | "gap" | "comment";
+  source_comment: string | null;
+  created_at: number;
+}
+export const listPendingProposals = async (bibleId: string) =>
+  (await request<{ proposals: CanonProposal[] }>(`/bibles/${bibleId}/proposals?status=pending`)).proposals;
+export const decideProposal = (bibleId: string, id: string, action: "accept" | "reject", contentMd?: string) =>
+  request<{ proposal: CanonProposal; woven?: { summary: string; sections: string[] } | null }>(
+    `/bibles/${bibleId}/proposals/${id}`,
+    json("POST", { action, ...(contentMd ? { content_md: contentMd } : {}) }),
+  );
+
 export const setUniverseTheme = async (bibleId: string, palette: Palette | null) =>
   (await request<{ theme: Palette | null }>(`/bibles/${bibleId}/codex/theme`, json("PUT", { palette }))).theme;
 export const entryImageFromReference = async (bibleId: string, entryId: string, imageId: string) =>

@@ -8,9 +8,11 @@
     getBible,
     getCodex,
     listMoodboards,
+    listPendingProposals,
     reviewDrafts,
     type Codex,
     type Moodboard,
+    type CanonProposal,
     type CodexEntry,
     type CodexKind,
     type CodexLink,
@@ -18,6 +20,7 @@
   import EntrySheet from "../lib/codex/EntrySheet.svelte";
   import MapEditor from "../lib/codex/MapEditor.svelte";
   import References from "../lib/codex/References.svelte";
+  import Inbox from "../lib/codex/Inbox.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -35,6 +38,15 @@
   // Tableaux de références (R5) : chargés à part, une erreur ici ne doit pas
   // empêcher d'ouvrir le codex.
   let boards = $state<Moodboard[]>([]);
+  // Boîte canon (R5) : inventions des parties en attente.
+  let proposals = $state<CanonProposal[]>([]);
+  // Champ à mettre en avant quand on ouvre une fiche depuis « Zones floues ».
+  let focusField = $state<string | null>(null);
+  function openEntry(entryId: string, field?: string) {
+    if (field === "map") return setView("map");
+    focusField = field ?? null;
+    selectedId = entryId;
+  }
 
   async function load() {
     try {
@@ -42,6 +54,7 @@
       title = bible.title;
       codex = data;
       listMoodboards(id).then((b) => (boards = b), () => {});
+      listPendingProposals(id).then((p) => (proposals = p), () => {});
     } catch (err) {
       loadError = err instanceof ApiError && err.status === 404 ? "Cet univers est introuvable." : "Chargement impossible.";
     }
@@ -49,10 +62,21 @@
   void load();
 
   // ── Volet : les fiches, la carte du monde ou la galerie d'images (R5) ──
-  type View = "cards" | "map" | "gallery";
-  const VIEW_PATH: Record<View, string> = { cards: "", map: "/codex/carte", gallery: "/codex/galerie" };
+  type View = "cards" | "map" | "gallery" | "inbox";
+  const VIEW_PATH: Record<View, string> = {
+    cards: "",
+    map: "/codex/carte",
+    gallery: "/codex/galerie",
+    inbox: "/codex/a-faire",
+  };
   let view = $state<View>(
-    location.hash.endsWith("/carte") ? "map" : location.hash.endsWith("/galerie") ? "gallery" : "cards",
+    location.hash.endsWith("/carte")
+      ? "map"
+      : location.hash.endsWith("/galerie")
+        ? "gallery"
+        : location.hash.endsWith("/a-faire")
+          ? "inbox"
+          : "cards",
   );
   function setView(v: View) {
     view = v;
@@ -259,9 +283,25 @@
       <button role="tab" aria-selected={view === "gallery"} class:on={view === "gallery"} onclick={() => setView("gallery")}>
         <Icon name="image" size={16} /> Galerie
       </button>
+      <button role="tab" aria-selected={view === "inbox"} class:on={view === "inbox"} onclick={() => setView("inbox")}>
+        <Icon name="flag" size={16} /> À faire
+        {#if proposals.length + drafts.length}<span class="new">{proposals.length + drafts.length}</span>{/if}
+      </button>
     </div>
 
-    {#if view === "gallery"}
+    {#if view === "inbox"}
+      <Inbox
+        bibleId={id}
+        {proposals}
+        {entries}
+        kinds={codex.kinds}
+        hasMap={!!codex.map}
+        onproposals={(p) => (proposals = p)}
+        onsaved={replaceEntry}
+        onreview={review}
+        onopen={openEntry}
+      />
+    {:else if view === "gallery"}
       <References
         bibleId={id}
         {boards}
@@ -379,8 +419,12 @@
     onsaved={replaceEntry}
     ondeleted={removeEntry}
     onlinks={setLinks}
+    {focusField}
     onselect={(eid) => (selectedId = eid)}
-    onclose={() => (selectedId = null)}
+    onclose={() => {
+      selectedId = null;
+      focusField = null;
+    }}
   />
 {/if}
 
