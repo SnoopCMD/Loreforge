@@ -72,8 +72,13 @@ import {
 import {
   applyJournalPatch,
   buildJournalContext,
+  buildStartingItemsMessage,
   readJournal,
   recordScene,
+  seedItems,
+  type Journal,
+  STARTING_ITEMS_PROMPT,
+  STARTING_ITEMS_SCHEMA,
 } from "./journal";
 import { listEntries } from "../codex/db";
 import { assembleMessages } from "./history";
@@ -216,6 +221,8 @@ const SETUP_RELEVANCE_EFFORT = "medium" as const;
 const MAX_RELEVANCE_TOKENS = 4000;
 // Vérification des bonus de dés juste avant le jet : deux verdicts, pas plus.
 export const ROLL_AUDIT_MODEL = "claude-haiku-5-5";
+const STARTING_ITEMS_MODEL = "claude-haiku-5-5";
+const MAX_STARTING_ITEMS_TOKENS = 1500;
 const MAX_ROLL_AUDIT_TOKENS = 1500;
 /** Appels annexes sur Haiku : verdicts courts, pas de longue réflexion. */
 const SIDE_EFFORT = "low" as const;
@@ -1328,10 +1335,16 @@ export class GameSession extends DurableObject<Env> {
     // pur, la liste des acquis fait foi), puis la vérification des bonus de
     // fiche que le MJ aurait oubliés.
     // La poignée se calcule sur SA fiche et SES compétences.
-    const withTiers = applySkillTiers(request, me.skills);
-    const result = performRoll(await this.auditedRoll(meta, withTiers));
+    // Un jet demandé depuis ce correctif a déjà sa poignée : on lance tel quel,
+    // sinon l'audit pourrait encore ajouter un dé que la carte n'annonçait pas.
+    const ready = Boolean(me.pending_roll && me.pending_roll_final);
+    const final = ready
+      ? request
+      : await this.auditedRoll(meta, applySkillTiers(request, me.skills));
+    const result = performRoll(final);
     me.last_roll = result;
     me.pending_roll = null;
+    me.pending_roll_final = false;
 
     await this.ctx.storage.put("state", state);
     // Un jet se regarde à plusieurs : le lanceur reçoit le résultat dans sa
@@ -1399,7 +1412,64 @@ export class GameSession extends DurableObject<Env> {
     const meta = await this.ctx.storage.get<SessionMeta>("meta");
     if (!meta) return json({ error: "session_not_initialized" }, 409);
     const state = await this.loadState(meta);
+    // Une partie reprise d'avant le menu de jeu retrouve son sac dès l'écran.
+    if (meta.status === "playing") await this.ensureStartingItems(meta, state);
     return json(await this.publicState(meta, state));
+  }
+
+  /**
+   * Inventaire de départ : les objets que la fiche donne au personnage, tirés
+   * une seule fois par partie (appel court). Le MJ les reçoit ensuite dans le
+   * contexte de chaque tour, et le menu les montre.
+   */
+  private startingItems: Promise<void> | null = null;
+  private ensureStartingItems(meta: SessionMeta, state: GameState): Promise<void> {
+    this.startingItems ??= this.seedStartingItems(meta, state).finally(() => {
+      this.startingItems = null;
+    });
+    return this.startingItems;
+  }
+  private async seedStartingItems(meta: SessionMeta, state: GameState): Promise<void> {
+    const journal = readJournal(await this.ctx.storage.get("journal"));
+    if (journal.seeded) return;
+    const sheet = meta.characterSheet?.trim();
+    if (!sheet || !this.env.ANTHROPIC_API_KEY) {
+      await this.ctx.storage.put("journal", { ...journal, seeded: true });
+      return;
+    }
+    let seeded: Journal = { ...journal, seeded: true };
+    try {
+      const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
+      const response = await client.messages.create(
+        {
+          model: STARTING_ITEMS_MODEL,
+          max_tokens: MAX_STARTING_ITEMS_TOKENS,
+          system: STARTING_ITEMS_PROMPT,
+          output_config: {
+            effort: SIDE_EFFORT,
+            format: { type: "json_schema", schema: STARTING_ITEMS_SCHEMA },
+          },
+          messages: [{ role: "user", content: buildStartingItemsMessage(sheet, state.facts) }],
+        },
+        { maxRetries: 0 },
+      );
+      const text = response.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join("");
+      seeded = seedItems(journal, JSON.parse(text), await this.ensureCodex(meta.bibleId));
+      console.log(`[game-session] inventaire de départ ${meta.sessionId} :`, seeded.items.length);
+    } catch (err) {
+      // Pas de nouvel essai à chaque chargement : le MJ ajoutera ce qui manque.
+      console.error(`[game-session] inventaire de départ ${meta.sessionId} :`, err);
+    }
+    // Relu : un tour a pu écrire le journal pendant l'appel.
+    const fresh = readJournal(await this.ctx.storage.get("journal"));
+    await this.ctx.storage.put("journal", {
+      ...fresh,
+      items: [...seeded.items.filter((i) => i.source === "sheet" && !fresh.items.some((f) => f.name === i.name)), ...fresh.items],
+      seeded: true,
+    });
   }
 
   private async publicState(
@@ -2324,10 +2394,18 @@ export class GameSession extends DurableObject<Env> {
             case "roll_request": {
               const pj = cible(event.character);
               touches.add(cleDe(event.character));
-              pj.pending_roll = event.request;
+              // Poignée définitive DÈS la demande : palier des compétences
+              // engagées, puis bonus de fiche oubliés. Calculée au lancer,
+              // elle donnait parfois un dé de plus que la carte n'en annonçait.
+              const request = await this.auditedRoll(
+                meta,
+                applySkillTiers(normalizeRollRequest(event.request), pj.skills ?? []),
+              );
+              pj.pending_roll = request;
+              pj.pending_roll_final = true;
               await send("state_patch", {
                 character_id: cleDe(event.character),
-                pending_roll: event.request,
+                pending_roll: request,
               });
               break;
             }
@@ -3022,6 +3100,8 @@ export class GameSession extends DurableObject<Env> {
     /** Consigne propre à ce tour (conversation…), volatile comme le contexte. */
     extra?: string,
   ): Promise<string> {
+    // Le sac de départ, avant que le contexte (qui le liste) ne soit écrit.
+    await this.ensureStartingItems(meta, state);
     const canon = await this.ensureCanon(meta.bibleId);
     // RAG (M6) : bible volumineuse → top-6 d'extraits re-rankés pour ce
     // tour ; null (bindings absents, index périmé, bible modeste...) → le

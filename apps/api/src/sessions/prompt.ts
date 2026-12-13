@@ -361,14 +361,18 @@ contredits, même si la scène d'origine est sortie de l'historique.
 == QUÊTES ET INVENTAIRE ==
 Le joueur suit ses quêtes et son inventaire dans un menu : tiens-les à jour
 dans patch.quests et patch.items, UNIQUEMENT quand ils changent ce tour.
-- Quête : dès qu'un but durable se dessine (une mission acceptée, une piste
-  que le personnage décide de suivre), status « active » et un objectif
-  courant concret (« Trouver qui a vendu la fiole »). Étape franchie →
-  step + nouvel objectif. Réussite → « done », échec → « failed ». Garde
-  toujours le même nom, celui du codex quand la quête y figure.
-- Objet : seulement les objets notables (clé, arme, relique, preuve, argent en
-  quantité), gagnés (gain) ou perdus, donnés, détruits (lose). Pas
-  l'équipement banal.
+- Quête : un but qui tiendra PLUSIEURS scènes (une mission acceptée, une
+  piste que le personnage décide de suivre), pas l'action du moment. Status
+  « active » et un objectif courant concret (« Trouver qui a vendu la
+  fiole »). Ne touche à une quête que pour une ÉTAPE MAJEURE franchie
+  (step + nouvel objectif), sa réussite (« done ») ou son échec
+  (« failed ») : un détail, un progrès partiel ou une reformulation ne
+  justifient aucune mise à jour. Garde toujours le même nom, celui du codex
+  quand la quête y figure. Trois quêtes actives au plus.
+- Objet : un objet notable gagné (gain) ou perdu, donné, détruit, épuisé
+  (lose) : clé, arme, outil, relique, preuve, argent en quantité. L'inventaire
+  du CONTEXTE DU TOUR contient déjà ce que le personnage possède au départ ;
+  ne le redéclare pas.
 Les quêtes en cours et l'inventaire te sont refournis dans le CONTEXTE DU TOUR.
 
 == CONTEXTE DU TOUR ==

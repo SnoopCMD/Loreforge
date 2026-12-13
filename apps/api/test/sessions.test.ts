@@ -194,6 +194,15 @@ describe("M3 — moteur de session (DO GameSession)", () => {
         'stance="advantage" dice="2" bonuses="ability: marche-faille" ' +
         'skills="Acrobatie"/>',
     ]);
+    // Garde-fou : le tempérament « taciturne » de la fiche n'avait pas été
+    // crédité — la vérification serveur l'ajoute DÈS la demande de jet, pour
+    // que la carte annonce la vraie poignée.
+    mockAnthropicText(
+      JSON.stringify({
+        temperament: { applies: true, why: "saut solitaire, sans un mot" },
+        ability: { applies: true, why: "marche-faille" },
+      }),
+    );
     const turn1 = await readSse(
       await post(cookie, `/api/sessions/${session_id}/turn`, {
         player_input: "Je saute par-dessus la faille.",
@@ -207,8 +216,7 @@ describe("M3 — moteur de session (DO GameSession)", () => {
         reason: "saut au-dessus de la faille",
         difficulty: "hard",
         stance: "advantage",
-        bonus_dice: 1,
-        bonuses: [{ source: "ability", why: "marche-faille" }],
+        bonus_dice: 2,
         skills: ["Acrobatie"],
       },
     });
@@ -222,14 +230,6 @@ describe("M3 — moteur de session (DO GameSession)", () => {
       "roll_required",
     );
 
-    // Garde-fou : le tempérament « taciturne » de la fiche n'avait pas été
-    // crédité — la vérification serveur l'ajoute avant que les dés tombent.
-    mockAnthropicText(
-      JSON.stringify({
-        temperament: { applies: true, why: "saut solitaire, sans un mot" },
-        ability: { applies: true, why: "marche-faille" },
-      }),
-    );
     // Dés serveur : 1 de base + tempérament + capacité + avantage → plafond 4.
     const rollRes = await post(cookie, `/api/sessions/${session_id}/roll`, {
       // Le client ne choisit rien : ces conditions-là doivent être ignorées.

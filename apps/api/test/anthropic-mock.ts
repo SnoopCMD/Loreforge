@@ -26,6 +26,16 @@ export function unmockedAnthropicCalls(): number {
   return unmockedCalls;
 }
 
+/** Reconnaît l'appel « inventaire de départ » à son prompt système. */
+const STARTING_ITEMS_MARKER = "Liste les OBJETS CONCRETS";
+
+const startingItemsQueue: string[] = [];
+
+/** Réponse de l'appel « inventaire de départ » (JSON brut). */
+export function mockStartingItems(items: Array<{ name: string; note: string }>): void {
+  startingItemsQueue.push(JSON.stringify({ items }));
+}
+
 export function installAnthropicMock(): void {
   if (installed) return;
   installed = true;
@@ -41,6 +51,25 @@ export function installAnthropicMock(): void {
           ? input.href
           : input.url;
     if (url.startsWith(ANTHROPIC_ORIGIN)) {
+      // L'inventaire de départ (R4) part dès qu'une partie a une fiche : un sac
+      // vide par défaut, sans consommer la file des tests qui ne s'y
+      // intéressent pas. Un test qui le veut met en file une réponse taguée.
+      if (typeof init?.body === "string" && init.body.includes(STARTING_ITEMS_MARKER)) {
+        const items = startingItemsQueue.shift() ?? '{"items":[]}';
+        return new Response(
+          JSON.stringify({
+            id: "msg_items",
+            type: "message",
+            role: "assistant",
+            model: "claude-haiku-5-5",
+            content: [{ type: "text", text: items }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
       const next = queue.shift();
       if (!next) {
         // Un appel imprévu (typiquement la relance best-effort de fin de

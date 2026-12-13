@@ -8,6 +8,7 @@ import {
   installAnthropicMock,
   lastAnthropicPrompt,
   mockAnthropicScene,
+  mockStartingItems,
 } from "./anthropic-mock";
 import type { CodexEntry } from "../src/sessions/codex-context";
 import {
@@ -16,6 +17,7 @@ import {
   emptyJournal,
   readJournal,
   recordScene,
+  seedItems,
 } from "../src/sessions/journal";
 import { normalizeScene } from "../src/sessions/scene";
 
@@ -78,6 +80,17 @@ describe("journal — fonctions pures", () => {
     expect(buildJournalContext(j)).not.toContain("Quêtes en cours");
     expect(buildJournalContext(j)).toContain("- Corde");
     expect(readJournal(undefined)).toEqual(emptyJournal());
+  });
+
+  it("range les objets de la fiche une fois, sans doublon", () => {
+    const j = seedItems(
+      { ...emptyJournal(), items: [{ name: "Clé de cuivre", id: "i-1", note: "", first_turn: 2 }] },
+      { items: [{ name: "Radio portative", note: "piles faibles" }, { name: "la clé", note: "" }, { name: " " }] },
+      codex,
+    );
+    expect(j.seeded).toBe(true);
+    expect(j.items.map((i) => `${i.name}:${i.source ?? "jeu"}`)).toEqual(["Clé de cuivre:jeu", "Radio portative:sheet"]);
+    expect(readJournal(j).seeded).toBe(true);
   });
 
   it("lit quêtes et objets dans scene_update, sans planter sur un patch ancien", () => {
@@ -170,5 +183,42 @@ describe("journal — dans la partie", () => {
     const prompt = lastAnthropicPrompt();
     expect(prompt).toContain("Quêtes en cours (nom exact — objectif courant) :\n- Passer le gué — Payer la passeuse");
     expect(prompt).toContain("- Bourse de cuivre (trois pièces)");
+  });
+
+  it("tire l'inventaire de départ de la fiche, avant le contexte du premier tour", async () => {
+    const cookie = await login("journal-sac@example.com");
+    const bible = (await (await post(cookie, "/api/bibles", { markdown: "# Marches\n\nLe Gué gris." })).json()) as {
+      id: string;
+    };
+    const { id: characterId } = (await (
+      await post(cookie, "/api/characters", {
+        bible_id: bible.id,
+        name: "Naïa",
+        sheet_json: { equipement: "une radio, sa caisse à outils" },
+      })
+    ).json()) as { id: string };
+    const { session_id: id } = (await (
+      await post(cookie, "/api/sessions", { bible_id: bible.id, character_id: characterId, format: "oneshot" })
+    ).json()) as { session_id: string };
+
+    mockStartingItems([
+      { name: "Radio", note: "" },
+      { name: "Caisse à outils", note: "" },
+    ]);
+    mockAnthropicScene(["La brume couvre le gué."], {
+      choices: [{ character: "", options: ["J'avance", "J'attends"] }],
+      roll: [],
+      patch: basePatch,
+      location: "Le Gué gris",
+      present: [],
+      hotspots: [],
+    });
+    await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    expect(lastAnthropicPrompt()).toContain("Inventaire du personnage :\n- Radio\n- Caisse à outils");
+
+    const state = (await (await SELF.fetch(`${BASE}/api/sessions/${id}/state`, { headers: { cookie } })).json()) as {
+      journal: { items: Array<{ name: string; source?: string }> };
+    };
+    expect(state.journal.items.map((i) => i.name)).toEqual(["Radio", "Caisse à outils"]);
   });
 });

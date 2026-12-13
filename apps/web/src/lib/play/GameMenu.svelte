@@ -190,7 +190,10 @@
                   {#if entry?.image_url}<img src={entry.image_url} alt="" />{:else}<Icon name="gem" size={22} />{/if}
                 </span>
                 <div>
-                  <p class="item-name">{item.name}</p>
+                  <p class="item-name">
+                    {item.name}
+                    {#if item.source === "sheet"}<span class="origin">depuis le départ</span>{/if}
+                  </p>
                   {#if item.note}<p class="item-note">{item.note}</p>{/if}
                   {#if entry?.summary}<p class="item-lore">{entry.summary}</p>{/if}
                   {#if field(entry, "properties")}<p class="item-lore">{field(entry, "properties")}</p>{/if}
@@ -589,6 +592,12 @@
   }
   .item-name {
     font-weight: 600;
+  }
+  .origin {
+    margin-left: var(--lf-space-2);
+    color: var(--lf-text-dim);
+    font-size: var(--lf-text-xs);
+    font-weight: 400;
   }
   .item-note {
     color: var(--lf-accent);

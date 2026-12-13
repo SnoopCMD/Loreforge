@@ -44,6 +44,8 @@ export interface JournalItem {
   id: string | null;
   note: string;
   first_turn: number;
+  /** « sheet » : possédé dès le départ, d'après la fiche du personnage. */
+  source?: "sheet";
 }
 
 export interface Journal {
@@ -51,6 +53,8 @@ export interface Journal {
   people: JournalPerson[];
   quests: JournalQuest[];
   items: JournalItem[];
+  /** L'inventaire de départ a été tiré de la fiche (une fois par partie). */
+  seeded?: boolean;
 }
 
 export interface QuestUpdate {
@@ -84,7 +88,64 @@ export function readJournal(raw: unknown): Journal {
     people: Array.isArray(j.people) ? j.people : [],
     quests: Array.isArray(j.quests) ? j.quests : [],
     items: Array.isArray(j.items) ? j.items : [],
+    ...(j.seeded ? { seeded: true } : {}),
   };
+}
+
+// ── Inventaire de départ ──
+
+/** Ce que l'appel court renvoie : les objets que la fiche donne au personnage. */
+export const STARTING_ITEMS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["items"],
+  properties: {
+    items: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["name", "note"],
+        properties: {
+          name: { type: "string", description: "Nom court de l'objet (« Radio portative »)." },
+          note: { type: "string", description: "Détail utile en quelques mots, vide sinon." },
+        },
+      },
+    },
+  },
+} as const;
+
+export const STARTING_ITEMS_PROMPT = `Tu lis la fiche d'un personnage de jeu de rôle et les faits établis de sa partie.
+Liste les OBJETS CONCRETS qu'il a sur lui ou avec lui : équipement, outils, armes,
+instruments, documents, argent, objets fétiches. Seulement ce qui est écrit ou
+établi, aucune déduction. Pas de capacités, de traits, de compagnons ni de lieux.
+Pas un objet déjà perdu, donné ou détruit selon les faits.
+Nom court ; la note précise un détail utile en quelques mots, ou reste vide.`;
+
+export function buildStartingItemsMessage(sheet: string, facts: string[]): string {
+  return [
+    "Fiche du personnage :",
+    sheet.trim(),
+    "",
+    "Faits établis de la partie :",
+    facts.length ? facts.map((f) => `- ${f}`).join("\n") : "- (aucun)",
+  ].join("\n");
+}
+
+/** Ajoute les objets de départ, sans doublon avec ce qui est déjà au sac. */
+export function seedItems(journal: Journal, raw: unknown, entries: CodexEntry[]): Journal {
+  const list = Array.isArray((raw as { items?: unknown })?.items) ? (raw as { items: unknown[] }).items : [];
+  const items = [...journal.items];
+  for (const row of list.slice(0, 20)) {
+    const r = (row ?? {}) as { name?: unknown; note?: unknown };
+    const name = typeof r.name === "string" ? r.name.trim().slice(0, 120) : "";
+    if (!name) continue;
+    const ref = resolveName(entries, name, ["item"]);
+    if (items.some((it) => sameEntity(it, ref))) continue;
+    const note = typeof r.note === "string" ? r.note.trim().slice(0, 200) : "";
+    items.push({ name, id: ref.id, note, first_turn: 0, source: "sheet" });
+  }
+  return { ...journal, items: items.slice(-MAX_ITEMS), seeded: true };
 }
 
 // « Un colporteur », « la garde », « deux soldats » : des figurants, pas des

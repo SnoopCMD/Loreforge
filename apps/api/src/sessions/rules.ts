@@ -585,6 +585,11 @@ export interface CharacterState {
   skills: SkillEntry[];
   /** Jet demandé par le MJ via <roll/>, en attente de POST /roll. */
   pending_roll: RollRequest | null;
+  /**
+   * Le jet en attente a déjà sa poignée définitive (paliers et audit faits à
+   * la demande) : la carte annonce le bon nombre de dés, /roll lance tel quel.
+   */
+  pending_roll_final?: boolean;
   /** Dernier jet résolu, à injecter dans le prompt du prochain tour. */
   last_roll: RollResult | null;
 }

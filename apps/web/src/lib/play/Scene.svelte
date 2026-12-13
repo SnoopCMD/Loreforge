@@ -110,17 +110,19 @@
     const before = seen;
     seen = now;
     if (!before) return;
+    // Seulement ce qui compte : une quête qui s'ouvre ou se clôt. Un nouvel
+    // objectif se lit dans le menu (point sur le bouton Quêtes).
     for (const q of j.quests) {
       const prev = before.get(`q:${q.name}`);
-      const cur = now.get(`q:${q.name}`);
-      if (prev === cur) continue;
+      const status = prev?.split("|")[0];
+      if (prev && status === q.status) continue;
       const text = !prev
         ? `Nouvelle quête : ${q.name}`
         : q.status === "done"
           ? `Quête accomplie : ${q.name}`
           : q.status === "failed"
             ? `Quête échouée : ${q.name}`
-            : `Quête mise à jour : ${q.name}`;
+            : `Quête reprise : ${q.name}`;
       return showToast(text, "quests");
     }
     const gained = j.items.find((i) => !before.has(`i:${i.name}`));

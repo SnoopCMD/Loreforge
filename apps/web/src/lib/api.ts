@@ -392,7 +392,7 @@ export interface Journal {
     first_turn: number;
     updated_turn: number;
   }>;
-  items: Array<{ name: string; id: string | null; note: string; first_turn: number }>;
+  items: Array<{ name: string; id: string | null; note: string; first_turn: number; source?: "sheet" }>;
 }
 
 export const emptyJournal = (): Journal => ({ places: [], people: [], quests: [], items: [] });
