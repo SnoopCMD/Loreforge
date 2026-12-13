@@ -734,7 +734,7 @@ sessions.delete("/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-/** Caches KV d'une session : état public + fiches lore résolues. */
+/** Anciennes entrées KV d'une session (avant R2.3) : état public + fiches lore. */
 async function purgeSessionCache(
   cache: KVNamespace,
   sessionId: string,
@@ -771,18 +771,11 @@ sessions.get("/:id/lore", async (c) => {
   return stub.fetch(`https://do/lore?${qs}`);
 });
 
-// GET /api/sessions/:id/state — cache chaud KV, sinon DO (qui repeuple KV).
+// GET /api/sessions/:id/state — le DO est la source, et elle est rapide.
 sessions.get("/:id/state", async (c) => {
   const found = await access(c);
   if (denied(found)) return found;
   const row = found.row;
-
-  if (row.status !== "finished") {
-    const cached = await c.env.CACHE.get(sessionKvKey(row.id));
-    if (cached) {
-      return c.body(cached, 200, { "content-type": "application/json" });
-    }
-  }
 
   const stub = c.env.GAME_SESSIONS.get(
     c.env.GAME_SESSIONS.idFromString(row.id),
@@ -790,7 +783,7 @@ sessions.get("/:id/state", async (c) => {
   const res = await stub.fetch("https://do/state");
   if (row.status !== "finished" || !res.ok) return res;
 
-  // Session finie : le KV est purgé et le snapshot du DO n'a pas le résumé —
+  // Session finie : le snapshot du DO n'a pas le résumé —
   // on le fusionne depuis D1 pour que l'écran de fin survive au refresh.
   const snapshot = (await res.json()) as Record<string, unknown>;
   snapshot.summary_md = row.summary_md;

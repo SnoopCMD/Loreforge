@@ -5,7 +5,7 @@
 // d'outil est renvoyé au modèle au tour suivant sous forme de tool_use suivi
 // de son tool_result, et le filet de relance ne part plus quand la scène suffit.
 
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   assertAnthropicMockConsumed,
@@ -336,6 +336,26 @@ describe("MJ v2 — un tour clos par scene_update", () => {
     expect(sse).toContain("- J'interroge Maëlle");
     expect(sse).toContain("event: scene\n");
     expect(unmockedAnthropicCalls()).toBe(avant);
+  });
+
+  it("ne relance pas une scène sans options, et règle l'effort du MJ", async () => {
+    const { cookie, id } = await soloSession("scene-fermee@example.com");
+    const avant = unmockedAnthropicCalls();
+    mockAnthropicScene(["Le gué se referme derrière toi."], scene({ choices: [] }));
+    const sse = await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    expect(sse).toContain("event: scene\n");
+    expect(unmockedAnthropicCalls()).toBe(avant);
+    expect(lastAnthropicRequest()!.output_config).toEqual({ effort: "low" });
+  });
+
+  it("ne garde plus l'état de session dans le KV", async () => {
+    const { cookie, id } = await soloSession("scene-kv@example.com");
+    mockAnthropicScene(["La brume se lève."], scene());
+    await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    const res = await SELF.fetch(`${BASE}/api/sessions/${id}/state`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { status: string }).status).toBe("playing");
+    expect(await env.CACHE.get(`session:${id}:state`)).toBeNull();
   });
 
   it("retombe sur la relance quand le modèle oublie l'outil", async () => {

@@ -62,7 +62,6 @@ import {
   SCENE_TOOL,
   SCENE_TOOL_NAME,
   sceneEvents,
-  sceneIsOpen,
   type Scene,
 } from "./scene";
 import {
@@ -112,6 +111,14 @@ import {
 } from "./setup-relevance";
 
 export const NARRATION_MODEL = "claude-sonnet-5";
+// Effort de réflexion du MJ (R2.3). Mesuré en prod avant réglage : la sortie,
+// réflexion comprise, faisait plus de la moitié du coût d'un tour. Toujours la
+// même valeur sur tous les appels qui partagent le préfixe de la partie : un
+// changement d'effort invalide le cache de l'historique.
+// Sonnet 5.5 n'est pas retenu pour l'instant : le texte qu'il écrit avant un
+// appel d'outil revient en blocs de réflexion, et c'est là qu'est le récit.
+export const NARRATION_EFFORT = "low" as const;
+const NARRATION_OUTPUT = { effort: NARRATION_EFFORT };
 // Plafond de SORTIE, réflexion comprise : le modèle de narration réfléchit
 // avant d'écrire (thinking adaptatif par défaut), puis narre, puis clôt par
 // scene_update (~300-600 tokens). À 3 072, réflexion + récit + scène
@@ -172,21 +179,32 @@ const CACHE_CONTROL = { type: "ephemeral", ttl: "1h" } as const;
 const LOG_TURNS = 20;
 // Relance de fin de tour (§7) : court, sans retry (filet best-effort).
 const MAX_RELANCE_TOKENS = 256;
-// Cache des fiches lore rédigées (une semaine). L'entrée porte la signature
-// des sources : elle est ignorée dès que la session en a dit plus sur le terme.
-const LORE_TTL_SECONDS = 60 * 60 * 24 * 7;
 // Fiche lore : 2-4 phrases, un appel court et non streamé.
-export const LORE_MODEL = "claude-sonnet-5";
-const MAX_LORE_TOKENS = 400;
+// Haiku 5.5 en effort bas : tâche courte, et il réfléchit par défaut — le
+// plafond laisse la place à cette réflexion.
+export const LORE_MODEL = "claude-haiku-5-5";
+const MAX_LORE_TOKENS = 1500;
 // Tri des zones floues avant la mise en place : un verdict chiffré, pas de prose.
-export const SETUP_RELEVANCE_MODEL = "claude-sonnet-5";
+export const SETUP_RELEVANCE_MODEL = "claude-haiku-5-5";
 // Réflexion comprise (voir MAX_NARRATION_TOKENS) : à 1 500, la réponse JSON
 // arrivait vide et le tri retombait sur les mots-clés.
 const MAX_RELEVANCE_TOKENS = 4000;
 // Vérification des bonus de dés juste avant le jet : deux verdicts, pas plus.
-export const ROLL_AUDIT_MODEL = "claude-sonnet-5";
-const MAX_ROLL_AUDIT_TOKENS = 300;
+export const ROLL_AUDIT_MODEL = "claude-haiku-5-5";
+const MAX_ROLL_AUDIT_TOKENS = 1500;
+/** Appels annexes sur Haiku : verdicts courts, pas de longue réflexion. */
+const SIDE_EFFORT = "low" as const;
 
+/**
+ * Fiche lore rédigée, gardée dans le stockage du DO. L'entrée porte la
+ * signature des sources : elle est ignorée dès que la session en a dit plus
+ * sur le terme.
+ */
+function loreStorageKey(term: string): string {
+  return "lore:" + term.toLowerCase();
+}
+
+/** Ancien cache KV de l'état (retiré en R2.3) : ne sert plus qu'à la purge. */
 export function sessionKvKey(sessionId: string): string {
   return `session:${sessionId}:state`;
 }
@@ -195,9 +213,6 @@ export function loreKvPrefix(sessionId: string): string {
   return `lore:${sessionId}:`;
 }
 
-export function loreKvKey(sessionId: string, term: string): string {
-  return loreKvPrefix(sessionId) + term.toLowerCase();
-}
 
 interface SessionMeta {
   sessionId: string;
@@ -617,7 +632,6 @@ export class GameSession extends DurableObject<Env> {
       act_start_index: 0,
       closed_acts: [] as ClosedAct[],
     });
-    await this.syncKV(meta, state);
 
     return json({ setup_questions: questions });
   }
@@ -655,7 +669,6 @@ export class GameSession extends DurableObject<Env> {
       )
         .bind(meta.sessionId)
         .run();
-      await this.syncKV(meta, await this.loadState(meta));
       this.broadcast("session_started", {
         status: meta.status,
         setup_questions: questions,
@@ -724,7 +737,6 @@ export class GameSession extends DurableObject<Env> {
     }
 
     await this.ctx.storage.put({ meta, state });
-    await this.syncKV(meta, state);
     this.broadcast("member_seated", {
       user_id: userId,
       character_id: characterId,
@@ -766,7 +778,6 @@ export class GameSession extends DurableObject<Env> {
       .run();
     // Le cache chaud porte la trame : sans ce resync, /state la servirait
     // encore vide après un refresh.
-    await this.syncKV(meta, await this.loadState(meta));
 
     return json({ trame, setup_questions: questions });
   }
@@ -943,10 +954,6 @@ export class GameSession extends DurableObject<Env> {
       at: Date.now(),
     });
     await this.ctx.storage.put("pending_actions", actions);
-    // Le snapshot chaud dit qui a soumis : il ment dès qu'une action arrive.
-    // On le purge plutôt que de le réécrire — la prochaine lecture repassera
-    // par le DO, qui le repeuplera.
-    await this.env.CACHE.delete(sessionKvKey(meta.sessionId));
 
     if (await this.lockHeld()) {
       // Une narration est en cours : l'action attend le tour suivant. Elle
@@ -1278,7 +1285,6 @@ export class GameSession extends DurableObject<Env> {
     me.pending_roll = null;
 
     await this.ctx.storage.put("state", state);
-    await this.syncKV(meta, state);
     // Un jet se regarde à plusieurs : le lanceur reçoit le résultat dans sa
     // réponse, la table le voit tomber en direct — avec le personnage
     // concerné, pour que chaque client ne mette à jour que la bonne fiche.
@@ -1311,6 +1317,7 @@ export class GameSession extends DurableObject<Env> {
           max_tokens: MAX_ROLL_AUDIT_TOKENS,
           system: ROLL_AUDIT_SYSTEM_PROMPT,
           output_config: {
+            effort: SIDE_EFFORT,
             format: { type: "json_schema", schema: ROLL_AUDIT_SCHEMA },
           },
           messages: [
@@ -1343,14 +1350,7 @@ export class GameSession extends DurableObject<Env> {
     const meta = await this.ctx.storage.get<SessionMeta>("meta");
     if (!meta) return json({ error: "session_not_initialized" }, 409);
     const state = await this.loadState(meta);
-    const snapshot = await this.publicState(meta, state);
-    if (meta.status !== "finished") {
-      await this.env.CACHE.put(
-        sessionKvKey(meta.sessionId),
-        JSON.stringify(snapshot),
-      );
-    }
-    return json(snapshot);
+    return json(await this.publicState(meta, state));
   }
 
   private async publicState(
@@ -1431,13 +1431,6 @@ export class GameSession extends DurableObject<Env> {
     };
   }
 
-  private async syncKV(meta: SessionMeta, state: GameState): Promise<void> {
-    await this.env.CACHE.put(
-      sessionKvKey(meta.sessionId),
-      JSON.stringify(await this.publicState(meta, state)),
-    );
-  }
-
   // ── Fin de session ────────────────────────────────────────────────────
 
   private async finish(meta: SessionMeta): Promise<Response> {
@@ -1461,6 +1454,7 @@ export class GameSession extends DurableObject<Env> {
     try {
       const response = await client.messages.create({
         model: NARRATION_MODEL,
+        output_config: NARRATION_OUTPUT,
         max_tokens: MAX_NARRATION_TOKENS,
         system,
         // Même préfixe que la narration (l'historique contient des tool_use),
@@ -1491,8 +1485,6 @@ export class GameSession extends DurableObject<Env> {
     )
       .bind(summaryMd, Date.now(), meta.sessionId)
       .run();
-    // Purge du cache chaud (SPEC §5).
-    await this.env.CACHE.delete(sessionKvKey(meta.sessionId));
 
     // Arbre de compétences : les acquis de la session rejoignent LEUR
     // personnage (fusion sans régression). À une table, chacun repart avec les
@@ -1680,7 +1672,6 @@ export class GameSession extends DurableObject<Env> {
 
     // L'état de jeu n'est PAS touché : Souffle, compétences et faits établis
     // traversent la clôture. Un acte borne la mémoire narrative, pas la partie.
-    await this.syncKV(meta, state);
     console.log(
       `[game-session] acte ${actIndex} clos (${reason}) ${meta.sessionId} : tours ${turnStart}-${turnEnd}`,
     );
@@ -1715,6 +1706,7 @@ export class GameSession extends DurableObject<Env> {
       const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
       const response = await client.messages.create({
         model: NARRATION_MODEL,
+        output_config: NARRATION_OUTPUT,
         max_tokens: MAX_ACT_SUMMARY_TOKENS,
         system,
         tools: [SCENE_TOOL],
@@ -1846,6 +1838,7 @@ export class GameSession extends DurableObject<Env> {
       const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
       const response = await client.messages.create({
         model: NARRATION_MODEL,
+        output_config: NARRATION_OUTPUT,
         max_tokens: MAX_NARRATED_ACT_TOKENS,
         system: await this.systemBlocks(meta),
         messages,
@@ -2211,6 +2204,7 @@ export class GameSession extends DurableObject<Env> {
       });
       const stream = await client.messages.create({
         model: NARRATION_MODEL,
+        output_config: NARRATION_OUTPUT,
         max_tokens: MAX_NARRATION_TOKENS,
         system,
         tools: [SCENE_TOOL],
@@ -2412,13 +2406,16 @@ export class GameSession extends DurableObject<Env> {
       // pour une vraie relance — filet best-effort, invisible pour le joueur.
       if (
         !me.pending_roll &&
-        !(scene && sceneIsOpen(scene)) &&
+        // Filet de secours seulement : quand la scène est là, ses options
+        // (champ requis) font la clôture du tour, même vide.
+        !scene &&
         !turnEndsOpen(stripGmTags(display))
       ) {
         try {
           const relance = await client.messages.create(
             {
               model: NARRATION_MODEL,
+              output_config: NARRATION_OUTPUT,
               max_tokens: MAX_RELANCE_TOKENS,
               system,
               // L'historique peut contenir des tool_use : l'outil doit être
@@ -2490,7 +2487,6 @@ export class GameSession extends DurableObject<Env> {
           .bind(meta.sessionId)
           .run();
       }
-      await this.syncKV(meta, frais);
       // Séquentiel : la main passe au suivant maintenant que le tour est joué.
       if (!ordreVientDEtreFixe) await this.advanceTurnOrder(meta);
       else {
@@ -2737,6 +2733,7 @@ export class GameSession extends DurableObject<Env> {
         max_tokens: MAX_RELEVANCE_TOKENS,
         system: RELEVANCE_SYSTEM_PROMPT,
         output_config: {
+          effort: SIDE_EFFORT,
           format: { type: "json_schema", schema: RELEVANCE_OUTPUT_SCHEMA },
         },
         messages: [
@@ -2781,10 +2778,10 @@ export class GameSession extends DurableObject<Env> {
     const sources = collectLoreSources(canon, inventions, narration, term);
     const signature = loreSignature(sources);
 
-    const key = loreKvKey(meta.sessionId, term);
-    const cached = safeParse(await this.env.CACHE.get(key)) as
-      | (LoreCacheEntry | null)
-      | string;
+    // Les fiches vivent dans le stockage du DO : elles partent avec la
+    // session, sans TTL ni purge à orchestrer.
+    const key = loreStorageKey(term);
+    const cached = await this.ctx.storage.get<LoreCacheEntry>(key);
     if (
       cached &&
       typeof cached === "object" &&
@@ -2800,6 +2797,7 @@ export class GameSession extends DurableObject<Env> {
       const response = await client.messages.create({
         model: LORE_MODEL,
         max_tokens: MAX_LORE_TOKENS,
+        output_config: { effort: SIDE_EFFORT },
         system: LORE_SYSTEM_PROMPT,
         messages: [
           {
@@ -2831,11 +2829,7 @@ export class GameSession extends DurableObject<Env> {
 
     // Best-effort : un échec de cache ne doit pas priver le joueur de la fiche.
     try {
-      await this.env.CACHE.put(
-        key,
-        JSON.stringify({ signature, fiche } satisfies LoreCacheEntry),
-        { expirationTtl: LORE_TTL_SECONDS },
-      );
+      await this.ctx.storage.put(key, { signature, fiche } satisfies LoreCacheEntry);
     } catch (err) {
       console.error(`[game-session] cache lore ${meta.sessionId} :`, err);
     }
