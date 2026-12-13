@@ -79,6 +79,13 @@ const MESSAGES: Record<string, string> = {
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
+  narrator_not_configured: "Le narrateur n'est pas configuré sur ce serveur.",
+  invalid_status: "La partie n'est plus dans cet état : rechargez la page.",
+  roll_already_pending: "Un jet attend déjà d'être joué.",
+  summary_failed: "Le résumé de fin n'a pas pu être écrit. Réessayez.",
+  generation_failed: "Le narrateur s'est interrompu. Relancez votre action.",
+  stream_timeout: "Le narrateur ne répond plus. Relancez votre action.",
+  turn_in_progress: "Un tour est déjà en cours.",
 };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -239,3 +246,122 @@ export const extractCodex = (bibleId: string) =>
 
 export const reviewDrafts = (bibleId: string, accept: string[] | "all", reject: string[] | "all") =>
   request<{ accepted: number; rejected: number }>(`/bibles/${bibleId}/codex/review`, json("POST", { accept, reject }));
+
+// ── Parties (R3) ───────────────────────────────────────────────────────────
+
+export type Difficulty = "easy" | "normal" | "hard";
+export type Stance = "advantage" | "neutral" | "disadvantage";
+export type RollOutcome = "critical_failure" | "failure" | "success" | "critical_success";
+
+export interface RollRequest {
+  reason: string;
+  difficulty: Difficulty;
+  stance: Stance;
+  bonus_dice: number;
+  bonuses: Array<{ source: string; why: string }>;
+  skills: string[];
+}
+
+export interface RolledDie {
+  value: number;
+  success: boolean;
+  cancelled: boolean;
+  kept: boolean;
+}
+
+export interface RollResult extends RollRequest {
+  dice: RolledDie[];
+  value: number;
+  outcome: RollOutcome;
+  cancelled: number;
+  threshold: number;
+}
+
+export interface EntityRef {
+  name: string;
+  id: string | null;
+  kind: CodexKind | null;
+}
+
+export interface Hotspot {
+  label: string;
+  kind: "talk" | "inspect" | "travel" | "use" | "other";
+  target: string | null;
+}
+
+export interface ChoiceGroup {
+  character: string | null;
+  options: string[];
+}
+
+/** Scène courante : décor, présents, éléments cliquables, options. */
+export interface SceneView {
+  location: string | null;
+  present: string[];
+  hotspots: Hotspot[];
+  choices: ChoiceGroup[];
+  refs: { location: EntityRef | null; present: EntityRef[] } | null;
+}
+
+export interface SkillEntry {
+  name: string;
+  tier: string;
+  note?: string;
+}
+
+export interface SessionState {
+  session_id: string;
+  status: "lobby" | "setup" | "playing" | "finished" | string;
+  mode: string;
+  bible_id: string;
+  format: string;
+  trame: string | null;
+  character: { name: string; sheet: unknown } | null;
+  souffle: number;
+  souffle_max: number;
+  facts: string[];
+  skills: SkillEntry[];
+  pending_roll: RollRequest | null;
+  last_roll: RollResult | null;
+  scene: SceneView | null;
+  turn_count: number;
+  act_index: number;
+  acts_closed: number;
+  log: Array<{ role: "gm" | "player"; text: string; narration?: string }>;
+  summary_md?: string | null;
+}
+
+export interface CharacterCard {
+  id: string;
+  name: string;
+  sheet: Record<string, unknown> | null;
+  is_canon: boolean;
+  mine?: boolean;
+}
+
+export type SessionFormat = "oneshot" | "mini" | "campaign";
+
+export const listCharacters = async (bibleId: string) =>
+  (await request<{ characters: CharacterCard[] }>(`/characters?bible_id=${encodeURIComponent(bibleId)}`)).characters;
+
+export const createSession = (bibleId: string, characterId: string | null, format: SessionFormat) =>
+  request<{ session_id: string; setup_questions: string[]; mode: string }>(
+    "/sessions",
+    json("POST", { bible_id: bibleId, character_id: characterId, format, mode: "solo" }),
+  );
+
+export const getSessionState = (id: string) => request<SessionState>(`/sessions/${id}/state`);
+
+export const getSessionPalette = async (id: string) =>
+  (await request<{ palette: { name?: string; colors: Record<string, string> } | null }>(`/sessions/${id}/palette`)).palette;
+
+export const suggestTrames = async (id: string) =>
+  (await request<{ trames: string[] }>(`/sessions/${id}/trame/suggest`, json("POST", {}))).trames;
+
+export const setTrame = (id: string, trame: string) =>
+  request<{ trame: string | null; setup_questions: string[] }>(`/sessions/${id}/trame`, json("POST", { trame }));
+
+export const rollDice = (id: string) => request<RollResult>(`/sessions/${id}/roll`, json("POST", {}));
+
+export const finishSession = (id: string) =>
+  request<{ summary_md: string }>(`/sessions/${id}/finish`, { method: "POST" });

@@ -1417,6 +1417,7 @@ export class GameSession extends DurableObject<Env> {
       ),
       // Lieu et PNJ de la dernière scène, reliés au codex (R2.2, pour R3).
       scene_refs: (await this.ctx.storage.get<SceneRefs>("scene_refs")) ?? null,
+      scene: (await this.ctx.storage.get("last_scene")) ?? null,
       turn_count: state.turn_count,
       // Actions déjà soumises pour le tour en cours. Un rechargement en plein
       // tour simultané doit retrouver qui est prêt — et l'hôte son forçage.
@@ -1440,6 +1441,11 @@ export class GameSession extends DurableObject<Env> {
           t.role === "assistant"
             ? stripGmTags(t.text).trim()
             : t.text.replace(/^\[Jet [^\]]*\]\s*/, ""),
+        // Le récit seul, sans les options en puces ajoutées pour l'ancien
+        // front : l'écran de scène les affiche en boutons (R3).
+        ...(t.role === "assistant" && t.model_text !== undefined
+          ? { narration: stripGmTags(t.model_text).trim() }
+          : {}),
       })),
     };
   }
@@ -2415,6 +2421,15 @@ export class GameSession extends DurableObject<Env> {
         // et l'écran de scène (R3) leurs portraits et décors.
         const refs = resolveSceneRefs(scene, await this.ensureCodex(meta.bibleId));
         await this.ctx.storage.put("scene_refs", refs);
+        // Dernière scène, pour l'écran de scène à la reprise (R3) : décor,
+        // présents, éléments cliquables et options. Le patch est déjà appliqué.
+        await this.ctx.storage.put("last_scene", {
+          location: scene.location,
+          present: scene.present,
+          hotspots: scene.hotspots,
+          choices: scene.choices,
+          refs,
+        });
         console.log(`[game-session] scène reliée ${meta.sessionId} :`, {
           lieu: refs.location ? Boolean(refs.location.id) : null,
           // Noms restés sans fiche : de quoi juger si le MJ invente ou s'écarte

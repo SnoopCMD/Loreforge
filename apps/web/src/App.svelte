@@ -8,6 +8,8 @@
   import Home from "./routes/Home.svelte";
   import Library from "./routes/Library.svelte";
   import Codex from "./routes/Codex.svelte";
+  import Launch from "./routes/Launch.svelte";
+  import Play from "./routes/Play.svelte";
   import DesignSystem from "./routes/DesignSystem.svelte";
 
   // Écrans publics (sans compte) et écrans connectés (dans la coque).
@@ -15,6 +17,9 @@
 
   // #/univers/:id → atelier de la bible (codex).
   const universeId = $derived(route.path.match(/^\/univers\/([^/]+)$/)?.[1] ?? null);
+  // #/univers/:id/jouer → lancer une partie ; #/partie/:id → la partie, en plein écran.
+  const launchId = $derived(route.path.match(/^\/univers\/([^/]+)\/jouer$/)?.[1] ?? null);
+  const playId = $derived(route.path.match(/^\/partie\/([^/]+)$/)?.[1] ?? null);
 
   void refreshUser();
 
@@ -29,10 +34,14 @@
 
 {#if auth.user === undefined}
   <div class="splash" aria-busy="true" aria-label="Chargement"><Logo size={40} /></div>
+{:else if auth.user && playId}
+  {#key playId}<Play id={playId} />{/key}
 {:else if auth.user}
   <AppShell>
     {#if route.path === "/bibliotheque"}
       <Library />
+    {:else if launchId}
+      {#key launchId}<Launch id={launchId} />{/key}
     {:else if universeId}
       {#key universeId}<Codex id={universeId} />{/key}
     {:else if route.path === "/design"}

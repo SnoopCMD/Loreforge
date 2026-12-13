@@ -31,6 +31,9 @@
   const recentSessions = $derived((sessions ?? []).filter((s) => s.id !== ongoing?.id).slice(0, 5));
 
   function sessionHref(s: SessionCard): string {
+    // Parties solo : le nouvel écran de scène. Les tables restent dans
+    // l'interface actuelle (lobby, invitations, tour simultané).
+    if (s.mode !== "table") return `#/partie/${s.id}`;
     if (s.status === "lobby") return legacy(`/session/${s.id}/lobby`);
     if (s.status === "setup") return legacy(`/session/${s.id}/setup`);
     if (s.status === "finished") return legacy(`/session/${s.id}/end`);
@@ -38,7 +41,7 @@
   }
 
   const actions: Array<{ icon: IconName; title: string; text: string; href: string }> = [
-    { icon: "play", title: "Nouvelle partie", text: "Choisir un monde et partir.", href: legacy("/play") },
+    { icon: "play", title: "Nouvelle partie", text: "Choisir un monde et partir.", href: "#/bibliotheque" },
     { icon: "upload", title: "Importer une bible", text: "Markdown, Notion, PDF, Word.", href: "#/bibliotheque" },
     { icon: "users", title: "Rejoindre une table", text: "Avec un code d'invitation.", href: legacy("/join") },
   ];
@@ -84,7 +87,7 @@
           <h2>Aucune partie en cours.</h2>
           <p class="resume-meta">Choisissez un monde de votre bibliothèque et lancez une session.</p>
           <div class="resume-foot">
-            <Button href={legacy("/play")}>Lancer une partie</Button>
+            <Button href="#/bibliotheque">Lancer une partie</Button>
           </div>
         </div>
       </div>

@@ -166,8 +166,18 @@ describe("codex — dans la partie", () => {
 
     const state = (await (
       await SELF.fetch(`${BASE}/api/sessions/${id}/state`, { headers: { cookie } })
-    ).json()) as { scene_refs: { present: unknown[] } };
+    ).json()) as {
+      scene_refs: { present: unknown[] };
+      scene: { choices: Array<{ options: string[] }>; refs: unknown };
+      log: Array<{ role: string; text: string; narration?: string }>;
+    };
     expect(state.scene_refs.present).toHaveLength(2);
+    // La reprise retrouve la scène, et le récit sans les options en puces.
+    expect(state.scene.choices[0].options).toEqual(["J'appelle la passeuse", "J'attends"]);
+    expect(state.scene.refs).toBeTruthy();
+    const gm = state.log.find((e) => e.role === "gm")!;
+    expect(gm.text).toContain("- J'appelle la passeuse");
+    expect(gm.narration).toBe("La brume couvre le gué.");
 
     mockAnthropicScene(["Maëlle sort de la brume."], {
       choices: [{ character: "", options: ["Je la salue", "Je recule"] }],
