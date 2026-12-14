@@ -250,16 +250,29 @@ const KIND_AXIS: Record<string, string> = {
 const KIND_TITLE: Record<string, RegExp> = {
   faction: /faction|organisation/i,
   item: /objet|technolog|artefact/i,
+  quest: /trame|intrigue|conflit|qu[eê]te|sc[ée]nario/i,
 };
 
-/** Section où écrire le dossier d'une entité qui n'en a pas encore. */
+/**
+ * Section où écrire le dossier d'une entité qui n'en a pas encore : celle qui
+ * en parle le plus (Auk, gardienne, vit dans « Les Gardiens » même si la
+ * fiche a été extraite d'ailleurs), sinon celle d'où la fiche vient, sinon
+ * celle de son type.
+ */
 export function defaultSection(
   kind: string,
   sections: SectionRow[],
   sourceSectionId: string | null,
+  mentions: Array<{ section_id: string }> = [],
 ): SectionRow | null {
   const usable = sections.filter((s) => s.kind !== "folder");
+  const count = new Map<string, number>();
+  for (const m of mentions) count.set(m.section_id, (count.get(m.section_id) ?? 0) + 1);
+  const most = [...usable]
+    .filter((s) => count.has(s.id))
+    .sort((x, y) => (count.get(y.id) ?? 0) - (count.get(x.id) ?? 0))[0];
   return (
+    most ??
     usable.find((s) => s.id === sourceSectionId) ??
     (KIND_TITLE[kind] ? usable.find((s) => KIND_TITLE[kind].test(s.title)) : undefined) ??
     usable.find((s) => s.axis === KIND_AXIS[kind]) ??

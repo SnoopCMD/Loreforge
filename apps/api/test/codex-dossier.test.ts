@@ -3,7 +3,7 @@
 
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { findMentions, findPassages, replacePassage, headingsOf } from "../src/codex/dossier";
+import { defaultSection, findMentions, findPassages, replacePassage, headingsOf } from "../src/codex/dossier";
 import type { SectionRow } from "../src/bibles/sections";
 
 const BASE = "http://loreforge.test";
@@ -80,6 +80,13 @@ describe("passages d'une fiche", () => {
     const m = findMentions(djinn, s, findPassages(djinn, s));
     expect(m.map((x) => x.excerpt)).toEqual(["- Djinn ment", "| Qui | Quoi |\n|---|---|\n| Djinn | dette |", "Un paragraphe sur Djinn."]);
     expect(m[0]).toMatchObject({ section_title: "Notes", heading: "Ailleurs" });
+  });
+
+  it("propose la section qui parle le plus de l'entité, avant celle d'où vient la fiche", () => {
+    const s = [section("c", "Cosmologie", "x", { axis: "cosmology" }), section("p", "Personnages", "x", { axis: "characters" }), section("g", "6. LES GARDIENS", "x")];
+    expect(defaultSection("character", s, "c")?.id).toBe("c");
+    expect(defaultSection("character", s, "c", [{ section_id: "g" }, { section_id: "g" }, { section_id: "c" }])?.id).toBe("g");
+    expect(defaultSection("character", s, null)?.id).toBe("p");
   });
 
   it("ignore les titres dans un bloc de code", () => {

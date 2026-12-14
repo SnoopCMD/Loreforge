@@ -672,12 +672,13 @@ async function dossierContext(c: Context<AppEnv>) {
 }
 
 function dossierBody(row: EntryRow, sections: SectionRow[]) {
-  const target = defaultSection(row.kind, sections, row.source_section_id);
   const who = { name: row.name, aliases: toPublicEntry(row).aliases };
   const passages = findPassages(who, sections);
+  const mentions = findMentions(who, sections, passages);
+  const target = defaultSection(row.kind, sections, row.source_section_id, mentions);
   return {
     passages,
-    mentions: findMentions(who, sections, passages),
+    mentions,
     sections: sections.filter((s) => s.kind !== "folder").map((s) => ({ id: s.id, title: s.title })),
     default_section_id: target?.id ?? null,
   };
