@@ -335,6 +335,7 @@ bibles.delete("/:id", async (c) => {
     c.env.DB.prepare(`DELETE FROM richness_scores WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(`DELETE FROM sheet_schemas WHERE bible_id = ?`).bind(id),
     ...codexPurgeStatements(c.env.DB, id),
+    c.env.DB.prepare(`DELETE FROM bible_section_backups WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(`DELETE FROM bible_sections WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(`DELETE FROM bibles WHERE id = ?`).bind(id),
   ]);

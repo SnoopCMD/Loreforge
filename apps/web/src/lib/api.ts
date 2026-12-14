@@ -97,6 +97,12 @@ const MESSAGES: Record<string, string> = {
   invalid_links: "Trop de fiches liées à cette image.",
   invalid_palette: "Cette palette est invalide.",
   already_decided: "Cet élément a déjà été tranché.",
+  reorg_quota: "Cinq réorganisations par jour au plus : réessayez demain.",
+  reorg_failed: "Le plan n'a pas pu être préparé. Réessayez dans un instant.",
+  reorg_stale: "La bible a changé depuis ce plan : préparez-en un nouveau.",
+  reorg_unsafe: "Ce plan perdrait du texte : rien n'a été modifié.",
+  reorg_ai_not_configured: "La réorganisation n'est pas disponible sur ce serveur.",
+  no_backup: "Aucune ancienne organisation à restaurer.",
   dossier_conflict: "Ce passage a changé entre-temps dans la bible : le dossier a été rechargé, reprenez votre modification.",
   invalid_passage: "Le texte du dossier est vide ou trop long.",
   section_not_found: "Cette section de la bible n'existe plus.",
@@ -419,6 +425,40 @@ export async function sendWritingMessage(
   if (title === null) throw new ApiError("writing_failed", 502);
   return title;
 }
+
+// ── Réorganisation de la bible pour la v2 (R5) ──
+
+export interface ReorgNode {
+  id: string;
+  kind: "text" | "heading" | "lead";
+  label: string;
+  parent: string | null;
+  section_title: string;
+  chars: number;
+  excerpt: string;
+}
+export interface ReorgMove {
+  id: string;
+  section: string;
+  under: string | null;
+}
+export interface ReorgPlan {
+  moves: ReorgMove[];
+  extra_sections: Array<{ key: string; title: string }>;
+}
+export interface ReorgPreview {
+  sections: Array<{ key: string; title: string; base: boolean; chars: number; headings: Array<{ level: number; text: string }> }>;
+  safe: boolean;
+}
+export const getReorgStatus = (bibleId: string) =>
+  request<{ needed: boolean; backup_at: number | null; blocks: number }>(`/bibles/${bibleId}/reorg`);
+export const planReorg = (bibleId: string) =>
+  request<{ key: string; nodes: ReorgNode[]; plan: ReorgPlan; preview: ReorgPreview }>(`/bibles/${bibleId}/reorg/plan`, json("POST", {}));
+export const previewReorg = async (bibleId: string, key: string, plan: ReorgPlan) =>
+  (await request<{ preview: ReorgPreview }>(`/bibles/${bibleId}/reorg/preview`, json("POST", { key, plan }))).preview;
+export const applyReorg = (bibleId: string, key: string, plan: ReorgPlan) =>
+  request<{ ok: true; backup_at: number }>(`/bibles/${bibleId}/reorg/apply`, json("POST", { key, plan }));
+export const undoReorg = (bibleId: string) => request<{ ok: true }>(`/bibles/${bibleId}/reorg/undo`, json("POST", {}));
 
 // ── Dossier d'une fiche (R5) : ses passages dans la bible ──
 

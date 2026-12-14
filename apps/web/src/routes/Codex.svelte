@@ -7,6 +7,7 @@
     extractCodex,
     getBible,
     getCodex,
+    getReorgStatus,
     listMoodboards,
     listPendingProposals,
     reviewDrafts,
@@ -25,6 +26,7 @@
   import WritingModal from "../lib/codex/WritingModal.svelte";
   import Dossier from "../lib/codex/Dossier.svelte";
   import Plots from "../lib/codex/Plots.svelte";
+  import Reorganize from "../lib/codex/Reorganize.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -53,6 +55,9 @@
   // Dossier ouvert (fiche), et sa clé de rechargement après une session d'écriture.
   let dossierId = $state<string | null>(null);
   let dossierKey = $state(0);
+  // Réorganisation de la bible (R5) : la bible garde-t-elle sa structure v1 ?
+  let reorg = $state<{ needed: boolean; backup_at: number | null } | null>(null);
+  let reorgOpen = $state(false);
   const dossierEntry = $derived(codex?.entries.find((e) => e.id === dossierId) ?? null);
 
   function openEntry(entryId: string, field?: string) {
@@ -68,6 +73,7 @@
       codex = data;
       listMoodboards(id).then((b) => (boards = b), () => {});
       listPendingProposals(id).then((p) => (proposals = p), () => {});
+      getReorgStatus(id).then((r) => (reorg = r), () => {});
     } catch (err) {
       loadError = err instanceof ApiError && err.status === 404 ? "Cet univers est introuvable." : "Chargement impossible.";
     }
@@ -231,6 +237,9 @@
     <div class="head-actions">
       <Button variant="secondary" onclick={() => (writingOpen = {})}><Icon name="feather" size={16} /> Session d'écriture</Button>
       <Button variant="secondary" href={legacy(`/bible/${id}`)}>Sections et analyse</Button>
+      {#if reorg?.backup_at && !reorg.needed}
+        <Button variant="secondary" onclick={() => (reorgOpen = true)}><Icon name="library" size={16} /> Organisation de la bible</Button>
+      {/if}
       <Button variant="secondary" href={`#/univers/${id}/jouer`}><Icon name="play" size={16} /> Jouer</Button>
       <Button onclick={runExtract} disabled={extracting || !codex}>
         <Icon name="wand" size={18} /> {extracting ? "Lecture de la bible…" : "Extraire de la bible"}
@@ -249,6 +258,18 @@
       <div class="band working" in:fade>
         <span class="pulse" aria-hidden="true"></span>
         <p>L'IA lit vos sections et repère lieux, personnages, factions, objets, quêtes… Cela prend de quelques secondes à une minute.</p>
+      </div>
+    {/if}
+
+    {#if reorg?.needed && !extracting}
+      <div class="band reorg" in:fly={{ y: -8, duration: 300 }}>
+        <div>
+          <p class="band-title">Votre bible garde son organisation d'avant</p>
+          <p class="band-text">Ses sections ne correspondent pas à l'atelier, et une partie du texte échappe aux dossiers. Rangez-la en une fois, sans réécrire un mot, et c'est réversible.</p>
+        </div>
+        <div class="band-actions">
+          <Button size="sm" onclick={() => (reorgOpen = true)}><Icon name="library" size={16} /> Réorganiser la bible</Button>
+        </div>
       </div>
     {/if}
 
@@ -500,6 +521,19 @@
       onwrite={(text) => (writingOpen = { text })}
     />
   {/key}
+{/if}
+
+{#if reorgOpen}
+  <Reorganize
+    bibleId={id}
+    backupAt={reorg?.backup_at ?? null}
+    onclose={() => (reorgOpen = false)}
+    ondone={() => {
+      void load();
+      overviewKey++;
+      dossierKey++;
+    }}
+  />
 {/if}
 
 {#if writingOpen}
