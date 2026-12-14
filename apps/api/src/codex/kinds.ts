@@ -74,13 +74,16 @@ export const KINDS: KindSpec[] = [
     ],
   },
   {
+    // Trame (R5) : quête, intrigue ou conflit — un scénario jouable. Le type
+    // garde sa clé historique « quest » (fiches, journal, « Jouer ici »).
     kind: "quest",
-    label: "Quête",
-    plural: "Quêtes",
+    label: "Trame",
+    plural: "Trames",
     fields: [
-      { key: "hook", label: "Accroche", type: "text", hint: "Comment les joueurs y sont entraînés." },
-      { key: "objectives", label: "Objectifs", type: "list", hint: "Étapes à accomplir, dans l'ordre." },
-      { key: "stakes", label: "Enjeux", type: "text", hint: "Ce qui se passe en cas d'échec." },
+      { key: "stakes", label: "Enjeu", type: "text", hint: "Ce qui est en jeu, ce qui arrive si personne n'agit." },
+      { key: "hook", label: "Déclencheur", type: "text", hint: "Ce qui lance l'histoire, comment les personnages y entrent." },
+      { key: "objectives", label: "Étapes", type: "list", hint: "Les temps forts, dans l'ordre." },
+      { key: "outcomes", label: "Issues possibles", type: "list", hint: "Comment ça peut finir." },
       { key: "rewards", label: "Récompenses", type: "text", hint: "Ce que la réussite apporte." },
     ],
   },

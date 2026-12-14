@@ -20,7 +20,7 @@
   // actuelle pour l'instant.
   let { id, opening = null }: { id: string; opening?: string | null } = $props();
 
-  // « Jouer ici » (R5) : le lieu ou la quête où la partie s'ouvre.
+  // « Jouer ici » (R5) : le lieu où la partie s'ouvre, ou la trame qu'elle suit.
   let start = $state<CodexEntry | null>(null);
   let dropped = $state(false);
   const startId = $derived(dropped ? null : opening);
@@ -92,7 +92,7 @@
     <div class="start" in:fly={{ y: -6, duration: 250 }}>
       {#if start.image_url}<span class="start-art" style="background-image: url('{start.image_url}')"></span>{/if}
       <div class="start-text">
-        <span class="start-label">{start.kind === "quest" ? "La partie s'engage sur la quête" : "La partie s'ouvre à"}</span>
+        <span class="start-label">{start.kind === "quest" ? "La partie suit la trame" : "La partie s'ouvre à"}</span>
         <strong>{start.name}</strong>
         {#if start.summary}<span class="start-sum">{start.summary}</span>{/if}
       </div>

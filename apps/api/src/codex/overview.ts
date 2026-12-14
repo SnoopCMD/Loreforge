@@ -66,7 +66,7 @@ const KIND_LABEL: Record<string, string> = {
   character: "Personnages",
   faction: "Factions",
   item: "Objets",
-  quest: "Quêtes",
+  quest: "Trames",
   concept: "Concepts",
   rule: "Règles",
 };

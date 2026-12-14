@@ -24,6 +24,7 @@
   import Overview from "../lib/codex/Overview.svelte";
   import WritingModal from "../lib/codex/WritingModal.svelte";
   import Dossier from "../lib/codex/Dossier.svelte";
+  import Plots from "../lib/codex/Plots.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -74,10 +75,11 @@
   void load();
 
   // ── Volet : les fiches, la carte du monde ou la galerie d'images (R5) ──
-  type View = "overview" | "cards" | "map" | "gallery" | "inbox";
+  type View = "overview" | "cards" | "plots" | "map" | "gallery" | "inbox";
   const VIEW_PATH: Record<View, string> = {
     overview: "",
     cards: "/codex/fiches",
+    plots: "/codex/trames",
     map: "/codex/carte",
     gallery: "/codex/galerie",
     inbox: "/codex/a-faire",
@@ -91,7 +93,9 @@
           ? "inbox"
           : location.hash.endsWith("/fiches")
             ? "cards"
-            : "overview",
+            : location.hash.endsWith("/trames")
+              ? "plots"
+              : "overview",
   );
   function setView(v: View) {
     view = v;
@@ -298,6 +302,9 @@
       <button role="tab" aria-selected={view === "cards"} class:on={view === "cards"} onclick={() => setView("cards")}>
         <Icon name="library" size={16} /> Fiches
       </button>
+      <button role="tab" aria-selected={view === "plots"} class:on={view === "plots"} onclick={() => setView("plots")}>
+        <Icon name="quest" size={16} /> Trames
+      </button>
       <button role="tab" aria-selected={view === "map"} class:on={view === "map"} onclick={() => setView("map")}>
         <Icon name="map" size={16} /> Carte
         {#if !codex.map}<span class="new">nouveau</span>{/if}
@@ -327,6 +334,15 @@
           onwrite={(o) => (writingOpen = o ?? {})}
         />
       {/key}
+    {:else if view === "plots"}
+      <Plots
+        bibleId={id}
+        {entries}
+        onsaved={replaceEntry}
+        onselect={(eid) => (selectedId = eid)}
+        ondossier={(eid) => (dossierId = eid)}
+        onwrite={(text) => (writingOpen = { text })}
+      />
     {:else if view === "inbox"}
       <Inbox
         bibleId={id}

@@ -46,7 +46,7 @@
     /** Éléments en attente dans « À faire ». */
     pending: number;
     onselect: (entryId: string) => void;
-    onview: (view: "cards" | "map" | "gallery" | "inbox") => void;
+    onview: (view: "cards" | "plots" | "map" | "gallery" | "inbox") => void;
     onwrite: (opts?: { thread?: string; text?: string }) => void;
   } = $props();
 
@@ -289,7 +289,7 @@
       {/if}
       {#if quests.length}
         <section class="block">
-          <header><h3><Icon name="quest" size={18} /> Quêtes</h3></header>
+          <header><h3><Icon name="quest" size={18} /> Trames</h3><button class="link" onclick={() => onview("plots")}>Toutes les trames</button></header>
           <ul class="list">
             {#each quests as q (q.id)}
               <li><button onclick={() => onselect(q.id)}><strong>{q.name}</strong>{#if q.summary} — {q.summary}{/if}</button></li>

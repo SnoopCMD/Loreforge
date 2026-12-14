@@ -111,7 +111,7 @@
     location: ["Histoire", "Ce qu'on y trouve", "Qui y vit", "Ce qui s'y joue"],
     faction: ["Origines", "Fonctionnement", "Figures", "Ambitions et tensions"],
     item: ["Origine", "Pouvoirs et limites", "Qui le convoite"],
-    quest: ["Enjeu", "Déroulé", "Issues possibles"],
+    quest: ["Situation de départ", "Déroulé", "Personnages en jeu", "Secrets et retournements", "Issues possibles"],
   };
   const DEFAULT_TEMPLATE = ["Principe", "Conséquences", "À explorer"];
   let creating = $state(false);

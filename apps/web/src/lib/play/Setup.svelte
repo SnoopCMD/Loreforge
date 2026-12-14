@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { ApiError, setTrame, suggestTrames } from "../api";
   import Button from "../ui/Button.svelte";
@@ -10,7 +11,8 @@
   let { game, title }: { game: Game; title: string } = $props();
 
   let step = $state<"trame" | "questions">("trame");
-  let trame = $state("");
+  // Partie lancée sur une trame de l'atelier : son fil rouge est déjà posé, retouchable.
+  let trame = $state(untrack(() => game.state?.trame ?? ""));
   let ideas = $state<string[]>([]);
   let questions = $state<string[]>([]);
   let answers = $state<string[]>([]);
@@ -61,7 +63,7 @@
         Une intention pour cette partie, pas un synopsis. Laissez vide pour que l'histoire trouve sa direction en jouant.
       </p>
       <form onsubmit={confirmTrame}>
-        <textarea bind:value={trame} maxlength="500" rows="3" placeholder="Retrouver celle qui a vendu la fiole…"></textarea>
+        <textarea bind:value={trame} maxlength="500" rows={trame.length > 160 ? 7 : 3} placeholder="Retrouver celle qui a vendu la fiole…"></textarea>
         {#if ideas.length}
           <div class="ideas" in:fade>
             {#each ideas as idea (idea)}

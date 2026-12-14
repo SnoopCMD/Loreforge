@@ -8,7 +8,7 @@ import { requireAuth } from "../auth/middleware";
 import { findOwnedBible } from "../bibles/db";
 import { parsePalette, serializePalette } from "../bibles/palette";
 import { loreKvPrefix, normalizeTrame, sessionKvKey } from "./do";
-import { suggestTrames } from "./trame";
+import { composeTrame, suggestTrames } from "./trame";
 import { purgeSessionAudio } from "../tts/cartesia";
 import {
   generateInviteCode,
@@ -58,7 +58,7 @@ sessions.post("/", async (c) => {
   }
   // Fil rouge : facultatif ici — le joueur peut aussi le poser à la mise en
   // place, une fois son personnage choisi (POST /:id/setup).
-  const trame = normalizeTrame(body.trame);
+  let trame = normalizeTrame(body.trame);
   if (trame === undefined) return c.json({ error: "invalid_trame" }, 400);
   const characterId =
     body.character_id === undefined || body.character_id === null
@@ -117,13 +117,23 @@ sessions.post("/", async (c) => {
     const entryId = (body.opening as { entry_id?: unknown }).entry_id;
     if (typeof entryId !== "string") return c.json({ error: "invalid_opening" }, 400);
     const entry = await c.env.DB.prepare(
-      `SELECT kind, name, summary FROM codex_entries
+      `SELECT kind, name, summary, fields_json FROM codex_entries
        WHERE id = ? AND bible_id = ? AND kind IN ('location', 'quest')`,
     )
       .bind(entryId, bible.id)
-      .first<{ kind: "location" | "quest"; name: string; summary: string }>();
+      .first<{ kind: "location" | "quest"; name: string; summary: string; fields_json: string }>();
     if (!entry) return c.json({ error: "opening_not_found" }, 404);
     opening = { kind: entry.kind, name: entry.name, summary: entry.summary.slice(0, 300) };
+    // « Jouer cette trame » : sans fil rouge choisi, celui de la trame.
+    if (entry.kind === "quest" && trame === null) {
+      let fields: Record<string, string | string[]> = {};
+      try {
+        fields = JSON.parse(entry.fields_json || "{}");
+      } catch {
+        // fiche aux champs illisibles : l'enjeu retombe sur le résumé
+      }
+      trame = composeTrame({ name: entry.name, summary: entry.summary, fields });
+    }
   }
 
   const doId = c.env.GAME_SESSIONS.newUniqueId();

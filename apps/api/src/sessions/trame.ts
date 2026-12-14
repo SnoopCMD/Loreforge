@@ -130,3 +130,44 @@ export async function suggestTrames(
   if (trames === null) throw new Error("trame_invalid_payload");
   return trames;
 }
+
+/**
+ * Fil rouge d'une partie lancée sur une trame du codex (R5, « Jouer cette
+ * trame ») : enjeu, déclencheur, étapes et issues tenus dans la borne du
+ * champ libre. Les étapes entrent tant qu'il reste de la place, et le joueur
+ * peut retoucher le tout à la mise en place.
+ */
+export function composeTrame(entry: {
+  name: string;
+  summary: string;
+  fields: Record<string, string | string[]>;
+}): string {
+  const text = (k: string) => {
+    const v = entry.fields[k];
+    return (Array.isArray(v) ? v.join(" ; ") : (v ?? "")).trim();
+  };
+  const list = (k: string) => {
+    const v = entry.fields[k];
+    return (Array.isArray(v) ? v : typeof v === "string" ? v.split("\n") : []).map((s) => s.trim()).filter(Boolean);
+  };
+  const stop = (s: string) => (/[.!?…]$/.test(s) ? s : `${s}.`);
+  let out = `« ${entry.name} »`;
+  const stakes = text("stakes") || entry.summary.trim();
+  if (stakes) out += ` — ${stop(stakes)}`;
+  const add = (part: string) => {
+    if (out.length + 1 + part.length <= MAX_TRAME_CHARS) out += ` ${part}`;
+  };
+  if (text("hook")) add(`Déclencheur : ${stop(text("hook"))}`);
+  const steps = list("objectives");
+  if (steps.length) {
+    let part = "Étapes :";
+    steps.forEach((s, i) => {
+      const next = `${part} ${i + 1}) ${s}${i < steps.length - 1 ? ";" : "."}`;
+      if (out.length + 1 + next.length <= MAX_TRAME_CHARS) part = next;
+    });
+    if (part !== "Étapes :") add(part.replace(/;$/, "."));
+  }
+  const outcomes = list("outcomes");
+  if (outcomes.length) add(`Issues possibles : ${outcomes.join(" / ")}.`);
+  return out.slice(0, MAX_TRAME_CHARS);
+}
