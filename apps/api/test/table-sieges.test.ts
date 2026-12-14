@@ -390,3 +390,109 @@ describe("multi M1 — un tour raté ne perd aucune action", () => {
     autre.ws.close();
   });
 });
+
+// ── Retours de la première partie à deux (14/12/2026) ─────────────────────
+
+const jetPour = (siege: string, reason: string) => ({
+  character: siege,
+  reason,
+  difficulty: "normal",
+  stance: "neutral",
+  bonuses: [],
+  skills: [],
+});
+
+describe("multi M1 — jets et tour par tour", () => {
+  it("raconte la suite d'un jet hors de son tour, sans faire tourner la main ni doubler le jet", async () => {
+    const { hote, joueur, sessionId } = await table("jet-combat");
+    const vue = await openSocket(hote, sessionId);
+    await vue.waitFor("state");
+
+    // Combat : Kaelen a la main, mais le MJ demande un jet à Mira.
+    await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je dégaine" });
+    mockAnthropicScene(
+      ["Les lames sortent ; une ombre fond sur Mira."],
+      scene({
+        choices: [{ character: "J1", options: ["Je frappe", "Je pare"] }],
+        roll: [jetPour("J2", "esquiver l'ombre")],
+        patch: { turn_mode: "sequential", turn_order: ["J1", "J2"] },
+      }),
+    );
+    await finDuTour(hote, sessionId, await post(hote, `/api/sessions/${sessionId}/turn/resolve`));
+
+    const jet = await post(joueur, `/api/sessions/${sessionId}/roll`, {});
+    expect(jet.status).toBe(200);
+    // La suite du jet n'est pas « hors tour » : en v1 elle était refusée, et
+    // le jet restait en suspens pour toujours.
+    mockAnthropicStream(["Mira roule sous la lame. Kaelen, à toi."]);
+    const suite = await post(joueur, `/api/sessions/${sessionId}/turn`, { player_input: "" });
+    expect(suite.status).toBe(202);
+    await finDuTour(joueur, sessionId, suite);
+    expect((await etat(hote, sessionId)).turn_count).toBe(3);
+
+    // Kaelen a toujours la main : la suite d'un jet n'est pas un tour.
+    mockAnthropicStream(["La lame de Kaelen siffle."]);
+    const frappe = await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je frappe" });
+    expect(frappe.status).toBe(202);
+    await finDuTour(hote, sessionId, frappe);
+
+    // Le jet de Mira n'est montré qu'une fois aux autres.
+    expect(vue.events.filter((e) => e.event === "roll")).toHaveLength(1);
+    vue.ws.close();
+  });
+
+  it("raconte un jet resté en suspens avant d'en exiger un autre", async () => {
+    const { hote, joueur, sessionId } = await table("jet-suspens");
+    await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "j'écoute" });
+    mockAnthropicScene(["Un bruit, derrière Mira."], scene({ roll: [jetPour("J2", "repérer")] }));
+    await finDuTour(hote, sessionId, await post(hote, `/api/sessions/${sessionId}/turn/resolve`));
+    expect((await post(joueur, `/api/sessions/${sessionId}/roll`, {})).status).toBe(200);
+
+    // Le jet n'est pas raconté (suite coupée) et le MJ en demande un autre.
+    await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "j'attends" });
+    mockAnthropicScene(["Le bruit revient."], scene({ roll: [jetPour("J2", "repérer encore")] }));
+    await finDuTour(hote, sessionId, await post(hote, `/api/sessions/${sessionId}/turn/resolve`));
+
+    // Relancer est refusé, mais le refus rend le jet en suspens…
+    const relance = await post(joueur, `/api/sessions/${sessionId}/roll`, {});
+    expect(relance.status).toBe(409);
+    const refus = (await relance.json()) as { error: string; roll: { outcome: string } | null };
+    expect(refus.error).toBe("roll_already_pending");
+    expect(refus.roll?.outcome).toBeTruthy();
+    // …et sa suite passe, au lieu de redemander le jet suivant en boucle.
+    mockAnthropicStream(["Mira repère la silhouette."]);
+    const suite = await post(joueur, `/api/sessions/${sessionId}/turn`, { player_input: "" });
+    expect(suite.status).toBe(202);
+    await finDuTour(joueur, sessionId, suite);
+    expect(lastAnthropicPrompt()).toContain("Mira");
+  });
+
+  it("donne la main à celui que le MJ interpelle en passant au tour par tour", async () => {
+    const { hote, joueur, sessionId } = await table("main-interpellee");
+    await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je dégaine" });
+    // L'ordre commence par Kaelen, mais les options vont à Mira.
+    mockAnthropicScene(
+      ["L'ombre se tourne vers Mira."],
+      scene({
+        choices: [{ character: "J2", options: ["Je frappe", "Je fuis"] }],
+        patch: { turn_mode: "sequential", turn_order: ["J1", "J2"] },
+      }),
+    );
+    await finDuTour(hote, sessionId, await post(hote, `/api/sessions/${sessionId}/turn/resolve`));
+
+    const refus = await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je frappe" });
+    expect(refus.status).toBe(409);
+    expect(((await refus.json()) as { awaiting: string }).awaiting).toBe("Mira Sol");
+
+    // Le MJ sait qui a la main, et à qui vont les options après ce tour.
+    mockAnthropicStream(["Mira frappe."]);
+    await finDuTour(
+      joueur,
+      sessionId,
+      await post(joueur, `/api/sessions/${sessionId}/turn`, { player_input: "je frappe" }),
+    );
+    const prompt = lastAnthropicPrompt();
+    expect(prompt).toContain("Régime : tour par tour (ordre : [J1] Kaelen Vorr, [J2] Mira Sol)");
+    expect(prompt).toContain("la main est à [J1] Kaelen Vorr");
+  });
+});

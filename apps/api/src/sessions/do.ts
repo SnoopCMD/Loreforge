@@ -965,7 +965,11 @@ export class GameSession extends DurableObject<Env> {
     // Le jet en attente est CELUI DU JOUEUR qui agit : à une table, un autre
     // peut avoir le sien en suspens sans bloquer qui que ce soit.
     const { state, me } = await this.actorState(meta, actor);
-    if (me.pending_roll) {
+    // La suite d'un jet déjà lancé : le MJ raconte CE jet, avant d'en
+    // demander un autre. Exiger d'abord le nouveau jet bouclait (le /roll
+    // refuse tant que l'ancien n'est pas raconté).
+    const continuation = input.trim() === "" && Boolean(me.last_roll);
+    if (me.pending_roll && !continuation) {
       const request = normalizeRollRequest(me.pending_roll);
       return json(
         { error: "roll_required", request, reason: request.reason },
@@ -1004,6 +1008,13 @@ export class GameSession extends DurableObject<Env> {
     // Une action hors tour est REFUSÉE, jamais mise en file : la jouer plus
     // tard la sortirait de son contexte, et le joueur croirait l'avoir perdue.
     if (mode.value === "sequential") {
+      // La suite d'un jet n'est pas un tour : le MJ a demandé ce jet, il en
+      // doit le résultat, et la main ne bouge pas. La refuser (« pas ton
+      // tour ») laissait le jet en suspens et bloquait son lanceur.
+      if (continuation) {
+        await this.ctx.storage.put("turn_order_hold", true);
+        return this.submitAndMaybeResolve(meta, actor, input, { resolveNow: true });
+      }
       const attendu = await this.expectedPlayer(meta, mode);
       if (attendu && attendu.key !== stateKey(actor.characterId)) {
         return json(
@@ -1025,7 +1036,6 @@ export class GameSession extends DurableObject<Env> {
     // autres joueurs n'ont rien à soumettre pour l'obtenir : mise en file, elle
     // attendait un tour que personne ne devait jouer — et le joueur qui venait
     // de lancer ses dés n'obtenait jamais son résultat raconté.
-    const continuation = input.trim() === "" && Boolean(me.last_roll);
     return this.submitAndMaybeResolve(meta, actor, input, {
       resolveNow: continuation,
     });
@@ -1432,7 +1442,7 @@ export class GameSession extends DurableObject<Env> {
     const { state, me, key } = await this.actorState(meta, actor);
     if (me.last_roll) {
       // Anti-triche : pas de relance tant que le résultat n'est pas joué.
-      return json({ error: "roll_already_pending" }, 409);
+      return json({ error: "roll_already_pending", roll: me.last_roll }, 409);
     }
 
     // Les conditions du jet viennent du MJ (état serveur) : le client ne peut
@@ -2546,7 +2556,9 @@ export class GameSession extends DurableObject<Env> {
       this.broadcast("turn_resolving", {
         characters: actingCharacters.map((c) => c.key),
       });
-      if (consumedRoll) await send("roll", consumedRoll);
+      // À une table, /roll l'a déjà montré à tous (et le lanceur l'a animé) :
+      // le rediffuser ici l'affichait deux fois.
+      if (consumedRoll && !table) await send("roll", consumedRoll);
 
       const client = new Anthropic({
         apiKey: this.env.ANTHROPIC_API_KEY!,
@@ -2590,6 +2602,8 @@ export class GameSession extends DurableObject<Env> {
       // Le MJ vient-il de fixer l'ordre ? Si oui, la main ne passe pas au
       // suivant à la fin de ce tour : le premier nommé n'aurait jamais joué.
       let ordreVientDEtreFixe = false;
+      // Les personnages à qui la scène donne des options (clés d'état).
+      let choixPour: string[] = [];
 
       const handle = async (chunk: {
         text: string;
@@ -2762,6 +2776,9 @@ export class GameSession extends DurableObject<Env> {
         // les sièges, qui ne servent qu'entre le MJ et le serveur. Le solo
         // garde sa scène telle quelle.
         const shown = table ? seatScene(scene, seated) : scene;
+        choixPour = shown.choices
+          .map((g) => (g as { character_id?: string | null }).character_id)
+          .filter((k): k is string => Boolean(k));
         const options = renderChoices(shown.choices);
         if (options) {
           const joined = (raw.trim() ? "\n\n" : "") + options;
@@ -2908,9 +2925,20 @@ export class GameSession extends DurableObject<Env> {
           .run();
       }
       // Séquentiel : la main passe au suivant maintenant que le tour est joué.
-      if (!ordreVientDEtreFixe) await this.advanceTurnOrder(meta);
+      // La suite d'un jet ne fait pas tourner la main.
+      const tenu = table && Boolean(await this.ctx.storage.get<boolean>("turn_order_hold"));
+      if (tenu) await this.ctx.storage.delete("turn_order_hold");
+      if (!ordreVientDEtreFixe && !tenu) await this.advanceTurnOrder(meta);
       else {
-        const suivant = await this.expectedPlayer(meta, await this.turnMode());
+        const mode = await this.turnMode();
+        // Le MJ passe en tour par tour en s'adressant à quelqu'un : c'est à
+        // lui de jouer, pas forcément au premier de l'ordre — sinon ses
+        // options étaient balayées par le tour d'un autre.
+        if (ordreVientDEtreFixe && mode.value === "sequential" && mode.keys?.length) {
+          const i = mode.keys.findIndex((k) => choixPour.includes(k));
+          if (i > 0) await this.ctx.storage.put("turn_order_index", i);
+        }
+        const suivant = await this.expectedPlayer(meta, mode);
         if (suivant) {
           this.broadcast("awaiting_player", { name: suivant.name, character_id: suivant.key });
         }
@@ -3141,7 +3169,29 @@ export class GameSession extends DurableObject<Env> {
       canonExcerpts,
       sceneSheets: buildSceneSheets(refs, await this.ensureCodex(meta.bibleId)),
       journal: buildJournalContext(readJournal(await this.ctx.storage.get("journal"))),
+      turnOrder: await this.turnOrderContext(meta),
     });
+  }
+
+  /**
+   * Tour par tour : qui aura la main après ce tour. Le MJ ne le savait pas,
+   * et donnait des options à quelqu'un qui ne pourrait pas jouer.
+   */
+  private async turnOrderContext(meta: SessionMeta): Promise<string | undefined> {
+    if ((meta.mode ?? "solo") !== "table") return undefined;
+    const mode = await this.turnMode();
+    const keys = mode.keys ?? [];
+    if (mode.value !== "sequential" || keys.length === 0) return undefined;
+    const seated = await this.seatedRoster(meta);
+    const label = (k: string) => {
+      const r = seated.find((s) => s.key === k);
+      return r ? seatLabel(r.seat, r.name) : null;
+    };
+    const index = (await this.ctx.storage.get<number>("turn_order_index")) ?? 0;
+    const tenu = Boolean(await this.ctx.storage.get<boolean>("turn_order_hold"));
+    const suivant = label(keys[(tenu ? index : index + 1) % keys.length]);
+    const ordre = keys.map(label).filter(Boolean).join(", ");
+    return `Régime : tour par tour (ordre : ${ordre}).${suivant ? ` Après ce tour, la main est à ${suivant} : les options sont pour lui seul.` : ""}`;
   }
 
   /** Entrées du codex de l'univers ; vide si l'univers n'en a pas. */

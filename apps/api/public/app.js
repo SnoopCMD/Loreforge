@@ -5744,11 +5744,13 @@ async function doRoll() {
   const body = await res.json();
   if (!res.ok) {
     if (body.error === "roll_already_pending") {
-      // Un jet non consommé existe déjà : on le laisse jouer le tour.
+      // Un jet déjà lancé n'a jamais été raconté (suite coupée, refusée…) :
+      // on en demande la suite maintenant. Se contenter de rendre la main
+      // bouclait, le MJ exigeant toujours son jet.
       S.pendingRoll = null;
       removeRollNeeded();
       updateRail();
-      lockInput(false);
+      runGeneration(S.id, "/sessions/" + S.id + "/turn", { player_input: "" });
       return;
     }
     addFeedError("Le jet a échoué : " + (body.error || res.status));

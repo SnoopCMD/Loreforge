@@ -213,9 +213,8 @@ export class GameTable extends Game {
         break;
       case "roll": {
         const r = data as RollResult & { character_id?: string };
-        // Mon propre jet est déjà au récit (animé ici même) : le serveur le
-        // rediffuse en tête du tour qui le raconte.
-        if (r.character_id === this.me || this.feed.at(-1)?.kind === "roll") break;
+        // Mon propre jet est déjà au récit (animé ici même).
+        if (r.character_id === this.me) break;
         this.feed.push({ kind: "roll", roll: r });
         break;
       }

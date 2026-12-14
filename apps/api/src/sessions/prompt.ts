@@ -472,6 +472,9 @@ savoir quand une scène change de nature, via patch.turn_mode :
   joueur a la main à la fois, dans l'ordre que tu donnes en entier dans
   patch.turn_order, par leurs sièges (J1, J2…). Si l'initiative doit
   être tirée, demande d'abord les jets, puis fixe l'ordre au tour suivant.
+  En tour par tour, les options vont au SEUL personnage qui aura la main après
+  ce tour (le CONTEXTE DU TOUR le nomme) ; un jet peut viser n'importe qui.
+  En passant en tour par tour, ouvre l'ordre par celui à qui tu t'adresses.
 - unchanged : tous les autres tours. Ne change le régime QUE lorsqu'il change
   vraiment : au début d'un combat, et à sa fin pour revenir en simultané.`;
 
@@ -493,6 +496,8 @@ export function buildTurnContext(
     sceneSheets?: string;
     /** Quêtes en cours et inventaire (R4). */
     journal?: string;
+    /** Tour par tour à une table : l'ordre, et qui aura la main. */
+    turnOrder?: string;
   } = {},
 ): string {
   const facts = state.facts.length
@@ -530,7 +535,7 @@ ${opts.sceneSheets}
 
   return `[CONTEXTE DU TOUR — vérité serveur, invisible pour le joueur, ne jamais recopier]
 ${fiches}
-Faits établis (jamais contredits) :
+${opts.turnOrder ? opts.turnOrder + "\n" : ""}Faits établis (jamais contredits) :
 ${facts}
 ${opts.journal ? opts.journal + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
 }
