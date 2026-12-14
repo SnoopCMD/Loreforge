@@ -1,6 +1,15 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { ApiError, applyBibleEdits, type BibleEdit, type BibleSectionFull, type EditPlan, type FindingKind } from "../api";
+  import {
+    ApiError,
+    applyBibleEdits,
+    CODEX_CHANGED,
+    type BibleEdit,
+    type BibleSectionFull,
+    type EditPlan,
+    type EntryUpdate,
+    type FindingKind,
+  } from "../api";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import { inline } from "./md";
@@ -49,6 +58,16 @@
     flou: "Passage flou",
     renvoi: "Renvoi cassé",
     forme: "Mise en forme",
+    fiche: "Fiche à jour",
+  };
+  const KIND_LABEL: Record<string, string> = {
+    character: "personnage",
+    location: "lieu",
+    faction: "faction",
+    item: "objet",
+    quest: "trame",
+    concept: "concept",
+    rule: "règle",
   };
 
   // Copie de travail : l'auteur peut retoucher le texte proposé.
@@ -56,6 +75,7 @@
     untrack(() => plan).findings.map((f) => ({
       ...f,
       edits: f.edits.map((e) => ({ ...e, on: true, editing: false })),
+      cards: (f.entry_updates ?? []).map((u) => ({ ...u, on: true, editing: false })),
     })),
   );
   let busy = $state(false);
@@ -63,6 +83,9 @@
 
   const all = $derived(items.flatMap((f) => f.edits));
   const chosen = $derived(all.filter((e) => e.on));
+  const allCards = $derived(items.flatMap((f) => f.cards));
+  const chosenCards = $derived(allCards.filter((c) => c.on));
+  const total = $derived(chosen.length + chosenCards.length);
 
   function opLabel(e: BibleEdit): string {
     if (e.op === "new_section") return `Nouvelle section « ${e.new_title ?? ""} »`;
@@ -78,8 +101,16 @@
       const edits: BibleEdit[] = empty
         ? []
         : chosen.map(({ on: _on, editing: _ed, ...e }) => ({ ...e }));
-      const r = await applyBibleEdits(bibleId, edits, proposalId);
-      ondone(r.sections, edits.length);
+      const cards: EntryUpdate[] = empty
+        ? []
+        : chosenCards.map(({ on: _on, editing: _ed, ...c }) => ({
+            ...c,
+            // Les valeurs retouchées par l'auteur font foi.
+            fields: c.changes.map((ch) => ({ key: ch.key, value: ch.new })),
+          }));
+      const r = await applyBibleEdits(bibleId, edits, proposalId, cards);
+      if (r.entries?.length) window.dispatchEvent(new CustomEvent(CODEX_CHANGED, { detail: r.entries }));
+      ondone(r.sections, edits.length + cards.length);
     } catch (err) {
       error = err instanceof ApiError ? err.message : "Les modifications n'ont pas pu être appliquées.";
     } finally {
@@ -107,7 +138,7 @@
         <strong>{f.title}</strong>
       </header>
       {#if f.explanation}<p class="explain">{f.explanation}</p>{/if}
-      {#if !f.edits.length && f.kind !== "integration"}
+      {#if !f.edits.length && !f.cards.length && f.kind !== "integration"}
         <p class="hint">À trancher par vous : aucune correction proposée.</p>
       {/if}
       {#each f.edits as e, ei (ei)}
@@ -135,6 +166,40 @@
           {/if}
         </div>
       {/each}
+      {#each f.cards as c, ci (ci)}
+        <div class="edit card-edit" class:off={!c.on}>
+          <label class="head">
+            <input type="checkbox" bind:checked={c.on} />
+            <span class="where">
+              {c.is_new ? `Nouvelle fiche (${KIND_LABEL[c.kind] ?? c.kind}) « ${c.entry_name} »` : `Fiche « ${c.entry_name} »`}
+            </span>
+            {#if c.reason}<span class="reason">— {c.reason}</span>{/if}
+          </label>
+          <dl class="fields">
+            {#if c.summary}
+              <dt>Résumé</dt>
+              <dd>
+                {#if c.summary_old}<del>{c.summary_old}</del>{/if}
+                {#if c.editing}<textarea rows="2" bind:value={c.summary} aria-label="Résumé proposé"></textarea>{:else}<ins>{c.summary}</ins>{/if}
+              </dd>
+            {/if}
+            {#each c.changes as ch (ch.key)}
+              <dt>{ch.label}</dt>
+              <dd>
+                {#if ch.old}<del>{ch.old}</del>{/if}
+                {#if c.editing}<textarea rows={Math.min(8, ch.new.split("\n").length + 1)} bind:value={ch.new} aria-label={ch.label}></textarea>{:else}<ins>{ch.new}</ins>{/if}
+              </dd>
+            {/each}
+            {#if c.aliases_add.length}
+              <dt>Autres noms</dt>
+              <dd><ins>{c.aliases_add.join(", ")}</ins></dd>
+            {/if}
+          </dl>
+          <button type="button" class="link" onclick={() => (c.editing = !c.editing)}>
+            {c.editing ? "Voir l'aperçu" : "Retoucher la fiche"}
+          </button>
+        </div>
+      {/each}
     </article>
   {/each}
 
@@ -142,12 +207,12 @@
 
   <footer>
     <Button variant="ghost" onclick={oncancel} disabled={busy}>Annuler</Button>
-    {#if !all.length && emptyAction}
+    {#if !all.length && !allCards.length && emptyAction}
       <Button onclick={() => apply(true)} disabled={busy}>{busy ? "…" : emptyAction}</Button>
-    {:else if all.length}
-      <Button onclick={() => apply()} disabled={busy || !chosen.length}>
+    {:else if all.length || allCards.length}
+      <Button onclick={() => apply()} disabled={busy || !total}>
         <Icon name="check" size={15} />
-        {busy ? "Application…" : `${applyLabel} (${chosen.length})`}
+        {busy ? "Application…" : `${applyLabel} (${total})`}
       </Button>
     {/if}
   </footer>
@@ -214,6 +279,35 @@
   }
   .edit.off .diff {
     opacity: 0.45;
+  }
+  .fields {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px var(--lf-space-3);
+    margin: 0;
+    padding: var(--lf-space-2) var(--lf-space-3);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface-sunken);
+    font-size: var(--lf-text-sm);
+  }
+  .fields dt {
+    color: var(--lf-text-dim);
+    font-family: var(--lf-font-label);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: var(--lf-text-xs);
+    padding-top: 2px;
+  }
+  .fields dd {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    white-space: pre-wrap;
+  }
+  .card-edit .where::before {
+    content: "▣ ";
+    color: var(--lf-accent);
   }
   .head {
     display: flex;

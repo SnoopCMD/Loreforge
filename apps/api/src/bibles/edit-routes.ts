@@ -2,7 +2,8 @@
 //   POST /:id/edits/integrate { text, proposal_id? } → plan (rien n'est écrit)
 //   POST /:id/edits/analyze   { section_id }         → constats et corrections
 //   POST /:id/writing/:wid/plan                       → ce qu'une session d'écriture a établi
-//   POST /:id/edits/apply     { edits, proposal_id? } → écrit, régénère le canon
+//   POST /:id/edits/apply     { edits, entry_edits?, proposal_id? } → écrit, régénère le canon
+// Chaque plan porte aussi la mise à jour des fiches du codex concernées.
 // Le plan est vérifié avant d'être montré (chaque passage visé existe), puis
 // revérifié à l'application sur le texte du moment : si l'auteur a changé la
 // section entre-temps et qu'un passage n'y est plus, rien n'est écrit.
@@ -17,6 +18,8 @@ import { listSections, regenerateCanon, toPublicSection, type SectionRow } from 
 import { reindexBible } from "../rag/store";
 import { applyEdits, cleanEdits, type Edit, type EditPreview } from "./edits";
 import { parseTimeline } from "./timeline";
+import { listEntries, toPublicEntry, type EntryRow } from "../codex/db";
+import { checkEntryEdits, cleanEntryEdits, entryEditStatements, type CheckedEntryEdit } from "./entry-edits";
 import {
   buildAnalyzePrompt,
   buildTimelinePrompt,
@@ -55,7 +58,7 @@ export interface CheckedEdit extends Edit {
  * Vérifie un plan sur le texte actuel : chaque modification est essayée dans
  * l'ordre ; celles dont le passage est introuvable sont écartées (et comptées).
  */
-export function checkPlan(sections: SectionRow[], plan: EditPlan) {
+export function checkPlan(sections: SectionRow[], plan: EditPlan, entries: EntryRow[] = []) {
   const titles = new Map(sections.map((s) => [s.id, s.title]));
   const all = plan.findings.flatMap((f, fi) => f.edits.map((e) => ({ fi, e })));
   const { results } = applyEdits(
@@ -63,7 +66,11 @@ export function checkPlan(sections: SectionRow[], plan: EditPlan) {
     all.map((x) => x.e),
   );
   let dropped = 0;
-  const findings = plan.findings.map((f) => ({ ...f, edits: [] as CheckedEdit[] }));
+  const findings = plan.findings.map((f) => ({
+    ...f,
+    edits: [] as CheckedEdit[],
+    entry_updates: checkEntryEdits(entries, f.entry_updates ?? []) as CheckedEntryEdit[],
+  }));
   all.forEach(({ fi, e }, k) => {
     const r = results[k];
     if (!r.ok) {
@@ -80,23 +87,24 @@ export function checkPlan(sections: SectionRow[], plan: EditPlan) {
     summary: plan.summary,
     // Une intégration sans modification valable n'a rien à proposer ; un
     // constat d'analyse sans correction reste utile (à trancher par l'auteur).
-    findings: findings.filter((f) => f.edits.length || f.kind !== "integration"),
+    findings: findings.filter((f) => f.edits.length || f.entry_updates.length || (f.kind !== "integration" && f.kind !== "fiche")),
     dropped,
   };
 }
 
-async function plan(c: Context<AppEnv>, build: (sections: SectionRow[]) => string | null) {
+async function plan(c: Context<AppEnv>, build: (sections: SectionRow[], entries: EntryRow[]) => string | null) {
   if (!c.env.ANTHROPIC_API_KEY) return c.json({ error: "ai_unavailable" }, 503);
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);
   await ensureSections(c.env.DB, bible, { useAi: false });
   const sections = await listSections(c.env.DB, bible.id);
-  const prompt = build(sections);
+  const entries = await listEntries(c.env.DB, bible.id);
+  const prompt = build(sections, entries);
   if (prompt === null) return c.json({ error: "section_not_found" }, 404);
   if (!(await takeQuota(c))) return c.json({ error: "edits_quota" }, 429);
   try {
     const raw = await runEditPlan(c.env.ANTHROPIC_API_KEY, prompt, sections);
-    return c.json(checkPlan(sections, raw));
+    return c.json(checkPlan(sections, raw, entries));
   } catch (err) {
     console.error(`[edits] plan ${bible.id} :`, err);
     return c.json({ error: "edits_failed" }, 502);
@@ -112,17 +120,17 @@ bibleEdits.post("/:id/edits/integrate", async (c) => {
       ? body.origin.trim().slice(0, 300)
       : "L'auteur l'a validée.";
   const bible = await owned(c);
-  return plan(c, (sections) => buildIntegratePrompt(bible?.title ?? "", sections, text, origin));
+  return plan(c, (sections, entries) => buildIntegratePrompt(bible?.title ?? "", sections, text, origin, entries));
 });
 
 bibleEdits.post("/:id/edits/analyze", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { section_id?: unknown } | null;
   const sid = typeof body?.section_id === "string" ? body.section_id : "";
   const bible = await owned(c);
-  return plan(c, (sections) => {
+  return plan(c, (sections, entries) => {
     const target = sections.find((s) => s.id === sid && s.kind !== "folder");
     if (!target) return null;
-    return buildAnalyzePrompt(bible?.title ?? "", sections, target);
+    return buildAnalyzePrompt(bible?.title ?? "", sections, target, entries);
   });
 });
 
@@ -143,7 +151,7 @@ bibleEdits.post("/:id/writing/:wid/plan", async (c) => {
     .slice(-40)
     .map((m) => `${m.role === "user" ? "AUTEUR" : "PARTENAIRE"} : ${m.content}`)
     .join("\n\n");
-  return plan(c, (sections) => buildWritingPrompt(bible.title, sections, transcript));
+  return plan(c, (sections, entries) => buildWritingPrompt(bible.title, sections, transcript, entries));
 });
 
 // GET /:id/timeline — la frise, lue dans la section chronologique.
@@ -162,19 +170,20 @@ bibleEdits.post("/:id/timeline/plan", async (c) => {
   const mode = body?.mode === "gather" ? "gather" : body?.mode === "format" ? "format" : null;
   if (!mode) return c.json({ error: "invalid_mode" }, 400);
   const bible = await owned(c);
-  return plan(c, (sections) => {
+  return plan(c, (sections, entries) => {
     if (mode === "format" && !chronologySection(sections)) return null;
-    return buildTimelinePrompt(bible?.title ?? "", sections, mode);
+    return buildTimelinePrompt(bible?.title ?? "", sections, mode, entries);
   });
 });
 
 bibleEdits.post("/:id/edits/apply", async (c) => {
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);
-  const body = (await c.req.json().catch(() => null)) as { edits?: unknown; proposal_id?: unknown } | null;
-  const edits = cleanEdits(body?.edits);
+  const body = (await c.req.json().catch(() => null)) as { edits?: unknown; entry_edits?: unknown; proposal_id?: unknown } | null;
+  const edits = cleanEdits(body?.edits ?? []);
+  const entryEdits = cleanEntryEdits(body?.entry_edits);
   // Sans modification, seulement pour classer un élément déjà présent dans la bible.
-  if (!edits || (!edits.length && typeof body?.proposal_id !== "string")) {
+  if (!edits || (!edits.length && !entryEdits.length && typeof body?.proposal_id !== "string")) {
     return c.json({ error: "invalid_edits" }, 400);
   }
 
@@ -195,7 +204,12 @@ bibleEdits.post("/:id/edits/apply", async (c) => {
   // Tout ou rien : un passage disparu entre l'aperçu et l'application.
   if (failed.length) return c.json({ error: "edits_stale", failed }, 409);
 
+  // Fiches : revérifiées sur leur état du moment (une fiche supprimée est ignorée).
+  const entryRows = entryEdits.length ? await listEntries(c.env.DB, bible.id) : [];
+  const checkedEntries = checkEntryEdits(entryRows, entryEdits);
+
   const now = Date.now();
+  const cards = entryEditStatements(c.env.DB, bible.id, entryRows, checkedEntries, now);
   let order = sections.length ? Math.max(...sections.map((s) => s.sort_order)) + 1 : 0;
   const db = c.env.DB;
   const statements = [
@@ -211,12 +225,17 @@ bibleEdits.post("/:id/edits/apply", async (c) => {
         .bind(crypto.randomUUID(), bible.id, s.title, s.content_md, order++, now),
     ),
   ];
+  statements.push(...cards.statements);
   if (proposalId) {
     statements.push(db.prepare(`UPDATE canon_proposals SET status = 'accepted' WHERE id = ?`).bind(proposalId));
   }
-  if (!statements.length) return c.json({ ok: true, sections: [] });
+  if (!statements.length) return c.json({ ok: true, sections: [], entries: [] });
   await db.batch(statements);
-  if (!applied.updates.size && !applied.creates.length) return c.json({ ok: true, sections: [] });
+  const touchedEntries = new Set(cards.touched);
+  const entries = touchedEntries.size
+    ? (await listEntries(db, bible.id)).filter((e) => touchedEntries.has(e.id)).map(toPublicEntry)
+    : [];
+  if (!applied.updates.size && !applied.creates.length) return c.json({ ok: true, sections: [], entries });
   const canon = await regenerateCanon(db, bible.id, bible.title);
   c.executionCtx.waitUntil(reindexBible(c.env, bible.id, canon));
   const fresh = await listSections(db, bible.id);
@@ -224,5 +243,6 @@ bibleEdits.post("/:id/edits/apply", async (c) => {
   return c.json({
     ok: true,
     sections: fresh.filter((s) => touched.has(s.id) || applied.creates.some((n) => n.title === s.title)).map(toPublicSection),
+    entries,
   });
 });

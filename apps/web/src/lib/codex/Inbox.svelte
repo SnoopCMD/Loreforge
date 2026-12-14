@@ -4,7 +4,6 @@
     ApiError,
     decideProposal,
     planIntegration,
-    updateEntry,
     type CanonProposal,
     type EditPlan,
     type CodexEntry,
@@ -106,8 +105,9 @@
         : p.source === "comment"
           ? "Elle vient d'un retour de l'auteur après une partie ; il l'a validée."
           : "Le meneur de jeu l'a inventée en cours de partie ; l'auteur l'a validée.";
+    const card = byId.get(targetOf(p));
     try {
-      plans[p.id] = await planIntegration(bibleId, text, origin);
+      plans[p.id] = await planIntegration(bibleId, text, card ? `${origin} Elle concerne d'abord la fiche « ${card.name} ».` : origin);
       editing = null;
     } catch (err) {
       error = err instanceof ApiError ? err.message : "L'intégration n'a pas pu être préparée.";
@@ -116,25 +116,13 @@
     }
   }
 
-  async function accepted(p: CanonProposal, sections: { title: string }[]) {
-    const text = textOf(p).trim();
+  // Les fiches concernées sont mises à jour par le plan lui-même (relu
+  // champ par champ) : plus de note empilée dans la fiche.
+  function accepted(p: CanonProposal, sections: { title: string }[], applied: number) {
     delete plans[p.id];
-    try {
-      // La fiche rattachée garde la trace, dans ses notes : c'est là que
-      // l'auteur la retrouvera en relisant l'élément.
-      const entry = byId.get(targetOf(p));
-      if (entry) {
-        const note = `${entry.body_md.trim() ? `${entry.body_md.trim()}\n\n` : ""}**Établi en partie :** ${text}`;
-        onsaved(await updateEntry(bibleId, entry.id, { body_md: note }));
-      }
-      onproposals(proposals.filter((x) => x.id !== p.id));
-      const where = sections.map((s) => s.title).join(", ");
-      say(
-        `${where ? `Intégré à la bible (${where})` : "Classé"}${entry ? ` et noté dans la fiche « ${entry.name} »` : ""}.`,
-      );
-    } catch (err) {
-      error = err instanceof ApiError ? err.message : "La fiche n'a pas pu être mise à jour.";
-    }
+    onproposals(proposals.filter((x) => x.id !== p.id));
+    const where = sections.map((s) => s.title).join(", ");
+    say(where ? `Intégré à la bible (${where}).` : applied ? "Fiches mises à jour." : "Classé.");
   }
 
   async function reject(p: CanonProposal) {
@@ -213,7 +201,7 @@
                   applyLabel="Intégrer"
                   emptyAction="Classer sans modifier la bible"
                   oncancel={() => delete plans[p.id]}
-                  ondone={(sections) => accepted(p, sections)}
+                  ondone={(sections, n) => accepted(p, sections, n)}
                 />
               </div>
             {:else if editing === p.id}

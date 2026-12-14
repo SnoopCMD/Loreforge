@@ -161,3 +161,76 @@ describe("routes /edits", () => {
     ]);
   });
 });
+
+describe("fiches suivant la bible", () => {
+  it("le plan propose la mise à jour des fiches concernées, appliquée avec la bible", async () => {
+    const cookie = await login("edits-fiches@example.com");
+    const bibleId = ((await (
+      await api(cookie, "/bibles", "POST", { markdown: `# W\n\n## Personnages\n\n${TEXT}` })
+    ).json()) as { id: string }).id;
+    const auk = ((await (
+      await api(cookie, `/bibles/${bibleId}/codex`, "POST", {
+        kind: "character",
+        name: "Auk",
+        summary: "Vampire du trio.",
+        fields: { role: "Chasseuse solitaire", voice: "Sèche" },
+      })
+    ).json()) as { entry: { id: string } }).entry;
+    const perso = ((await (await api(cookie, `/bibles/${bibleId}/sections`)).json()) as { sections: Array<{ id: string; title: string }> }).sections.find(
+      (s) => s.title === "Personnages",
+    )!;
+
+    mockAnthropicText(
+      JSON.stringify({
+        summary: "Auk chasse en meute.",
+        findings: [
+          {
+            kind: "integration",
+            title: "La meute d'Auk",
+            explanation: "",
+            edits: [{ section_id: perso.id, op: "replace", find: "Elle chasse seule.", text: "Elle chasse avec la meute de Salem.", reason: "", new_title: "" }],
+            entry_updates: [
+              { entry_id: auk.id, kind: "", name: "", summary: "", fields: [{ key: "role", value: "Cheffe de la meute de Salem" }, { key: "voice", value: "Sèche" }, { key: "inconnu", value: "x" }], aliases_add: ["la Louve"], reason: "Son rôle change." },
+              { entry_id: "", kind: "faction", name: "Meute de Salem", summary: "Vampires qui chassent ensemble.", fields: [{ key: "goal", value: "Tenir Salem" }], aliases_add: [], reason: "Nouvelle faction." },
+              { entry_id: "", kind: "faction", name: "auk", summary: "Doublon", fields: [], aliases_add: [], reason: "" },
+              { entry_id: "fantome", kind: "", name: "", summary: "x", fields: [], aliases_add: [], reason: "" },
+            ],
+          },
+        ],
+      }),
+    );
+    const res = await api(cookie, `/bibles/${bibleId}/edits/integrate`, "POST", { text: "Auk chasse désormais avec la meute de Salem." });
+    expect(res.status).toBe(200);
+    expect(lastAnthropicPrompt()).toContain(`[${auk.id}] (character) Auk`);
+    const plan = (await res.json()) as {
+      findings: Array<{ edits: unknown[]; entry_updates: Array<{ entry_name: string; is_new: boolean; changes: Array<{ key: string; old: string; new: string }>; aliases_add: string[] }> }>;
+    };
+    const ups = plan.findings[0].entry_updates;
+    // Champ inchangé et champ inconnu écartés ; homonyme et fiche inconnue aussi.
+    expect(ups.map((u) => [u.entry_name, u.is_new])).toEqual([
+      ["Auk", false],
+      ["Meute de Salem", true],
+    ]);
+    expect(ups[0].changes).toEqual([{ key: "role", label: "Rôle", old: "Chasseuse solitaire", new: "Cheffe de la meute de Salem" }]);
+    expect(ups[0].aliases_add).toEqual(["la Louve"]);
+
+    const ok = await api(cookie, `/bibles/${bibleId}/edits/apply`, "POST", { edits: plan.findings[0].edits, entry_edits: ups });
+    expect(ok.status).toBe(200);
+    const out = (await ok.json()) as { entries: Array<{ name: string; fields: Record<string, unknown>; aliases: string[]; status: string }> };
+    expect(out.entries.map((e) => e.name).sort()).toEqual(["Auk", "Meute de Salem"]);
+    const list = ((await (await api(cookie, `/bibles/${bibleId}/codex`)).json()) as { entries: Array<{ name: string; kind: string; summary: string; fields: Record<string, unknown>; aliases: string[]; status: string }> }).entries;
+    expect(list.find((e) => e.name === "Auk")).toMatchObject({
+      summary: "Vampire du trio.",
+      fields: { role: "Cheffe de la meute de Salem", voice: "Sèche" },
+      aliases: ["la Louve"],
+    });
+    expect(list.find((e) => e.name === "Meute de Salem")).toMatchObject({ kind: "faction", status: "canon", fields: { goal: "Tenir Salem" } });
+
+    // Fiches seules (correction d'analyse « fiche ») : pas besoin de toucher la bible.
+    const only = await api(cookie, `/bibles/${bibleId}/edits/apply`, "POST", {
+      edits: [],
+      entry_edits: [{ entry_id: auk.id, kind: "", name: "", summary: "Cheffe vampire de Salem.", fields: [], aliases_add: [], reason: "" }],
+    });
+    expect(only.status).toBe(200);
+  });
+});

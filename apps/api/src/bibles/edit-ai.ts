@@ -8,6 +8,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { cleanEdits, type Edit } from "./edits";
 import type { SectionRow } from "./sections";
+import type { EntryRow } from "../codex/db";
+import { cleanEntryEdits, describeEntries, ENTRY_RULES, type EntryEdit } from "./entry-edits";
 
 export const EDIT_MODEL = "claude-sonnet-5-5";
 const EDIT_FALLBACK = "claude-sonnet-5";
@@ -18,13 +20,15 @@ export const MAX_EDIT_PLANS_PER_DAY = 40;
 const MAX_BIBLE_CHARS = 150_000;
 const MAX_INPUT_CHARS = 40_000;
 
-export type FindingKind = "integration" | "doublon" | "contradiction" | "flou" | "renvoi" | "forme";
+export type FindingKind = "integration" | "doublon" | "contradiction" | "flou" | "renvoi" | "forme" | "fiche";
 
 export interface Finding {
   kind: FindingKind;
   title: string;
   explanation: string;
   edits: Edit[];
+  /** Fiches du codex à mettre à jour (ou créer) avec ces modifications. */
+  entry_updates: EntryEdit[];
 }
 
 export interface EditPlan {
@@ -46,6 +50,29 @@ const EDIT_ITEM = {
   },
 } as const;
 
+const ENTRY_ITEM = {
+  type: "object",
+  additionalProperties: false,
+  required: ["entry_id", "kind", "name", "summary", "fields", "aliases_add", "reason"],
+  properties: {
+    entry_id: { type: "string" },
+    kind: { type: "string" },
+    name: { type: "string" },
+    summary: { type: "string" },
+    fields: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["key", "value"],
+        properties: { key: { type: "string" }, value: { type: "string" } },
+      },
+    },
+    aliases_add: { type: "array", items: { type: "string" } },
+    reason: { type: "string" },
+  },
+} as const;
+
 const PLAN_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -57,12 +84,13 @@ const PLAN_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["kind", "title", "explanation", "edits"],
+        required: ["kind", "title", "explanation", "edits", "entry_updates"],
         properties: {
-          kind: { type: "string", enum: ["integration", "doublon", "contradiction", "flou", "renvoi", "forme"] },
+          kind: { type: "string", enum: ["integration", "doublon", "contradiction", "flou", "renvoi", "forme", "fiche"] },
           title: { type: "string" },
           explanation: { type: "string" },
           edits: { type: "array", items: EDIT_ITEM },
+          entry_updates: { type: "array", items: ENTRY_ITEM },
         },
       },
     },
@@ -151,7 +179,7 @@ function clamp(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max)}\n[…]`;
 }
 
-export function buildIntegratePrompt(title: string, sections: SectionRow[], info: string, origin: string): string {
+export function buildIntegratePrompt(title: string, sections: SectionRow[], info: string, origin: string, entries: EntryRow[] = []): string {
   return `Tu tiens la bible de l'univers « ${title} ». Une information doit y entrer :
 ${origin}
 
@@ -163,7 +191,11 @@ ${clamp(info.trim(), MAX_INPUT_CHARS)}
 LA BIBLE (identifiant de section entre crochets) :
 ${describeBible(sections, info)}
 
+${describeEntries(entries, info)}
+
 ${EDIT_RULES}
+
+${ENTRY_RULES}
 
 Renvoie un "summary" d'une phrase et des "findings" de genre "integration" :
 un par idée distincte de l'information, chacun avec ses modifications. Si
@@ -171,7 +203,7 @@ l'information est déjà entièrement dans la bible, renvoie une liste vide et
 dis-le dans "summary".`;
 }
 
-export function buildWritingPrompt(title: string, sections: SectionRow[], transcript: string): string {
+export function buildWritingPrompt(title: string, sections: SectionRow[], transcript: string, entries: EntryRow[] = []): string {
   return `Tu tiens la bible de l'univers « ${title} ». L'auteur vient d'avoir une
 session d'écriture avec son partenaire. Tire-en ce qui doit rejoindre la bible.
 
@@ -183,22 +215,28 @@ ${clamp(transcript, MAX_INPUT_CHARS)}
 LA BIBLE (identifiant de section entre crochets) :
 ${describeBible(sections, transcript)}
 
+${describeEntries(entries, transcript)}
+
 N'intègre que ce que l'AUTEUR a établi ou validé ; ce qui reste une question
 ouverte ou une suggestion qu'il n'a pas reprise reste de côté.
 
 ${EDIT_RULES}
 
+${ENTRY_RULES}
+
 Renvoie un "summary" d'une phrase et des "findings" de genre "integration" :
 un par idée établie (titre court), chacun avec ses modifications.`;
 }
 
-export function buildAnalyzePrompt(title: string, sections: SectionRow[], target: SectionRow): string {
+export function buildAnalyzePrompt(title: string, sections: SectionRow[], target: SectionRow, entries: EntryRow[] = []): string {
   return `Tu relis la bible de l'univers « ${title} » pour son auteur. Section à
 relire : « ${target.title} » [${target.id}]. Les autres sections sont là pour
 repérer doublons et contradictions avec elles.
 
 LA BIBLE (identifiant de section entre crochets) :
 ${describeBible(sections, target.content_md, [target.id])}
+
+${describeEntries(entries, target.content_md)}
 
 Cherche dans la section relue :
 - "doublon" : une même information dite deux ou trois fois (souvent des ajouts
@@ -214,12 +252,17 @@ Cherche dans la section relue :
   vers un endroit qui n'existe plus ou plus sous ce nom).
 - "forme" : un problème de structure (entité sans son bloc « ### Nom »,
   intertitres de niveau incohérent, liste cassée).
+- "fiche" : une fiche du codex qui ne dit plus ce que dit la section (champ
+  périmé, contredit, vide alors que la section le renseigne, résumé en
+  retard). Corrige la fiche avec "entry_updates", sans toucher la bible.
 
 N'invente rien : chaque constat doit pouvoir se vérifier dans le texte. Ne
 signale pas les choix de style de l'auteur. Classe les constats du plus utile
 au moins utile ; une section saine peut n'en avoir aucun.
 
 ${EDIT_RULES}
+
+${ENTRY_RULES}
 
 Renvoie un "summary" d'une phrase sur l'état de la section, et les "findings".`;
 }
@@ -244,6 +287,7 @@ export function buildTimelinePrompt(
   title: string,
   sections: SectionRow[],
   mode: "format" | "gather",
+  entries: EntryRow[] = [],
 ): string {
   const chrono = chronologySection(sections);
   const target = chrono ? `« ${chrono.title} » [${chrono.id}]` : "(aucune : crée-la avec une modification new_section titrée « Chronologie »)";
@@ -271,7 +315,11 @@ ${TIMELINE_FORMAT}
 LA BIBLE (identifiant de section entre crochets) :
 ${describeBible(sections, chrono?.content_md ?? "chronologie", chrono ? [chrono.id] : [])}
 
+${describeEntries(entries, chrono?.content_md ?? "")}
+
 ${EDIT_RULES}
+
+${ENTRY_RULES}
 
 Renvoie un "summary" d'une phrase et des "findings" de genre "forme" (mise
 au format) ou "integration" (événement ajouté).`;
@@ -283,7 +331,7 @@ export function parseEditPlan(payload: unknown, sections: SectionRow[]): EditPla
   const raw = payload as { summary?: unknown; findings?: unknown };
   if (!Array.isArray(raw.findings)) return null;
   const ids = new Set(sections.filter((s) => s.kind !== "folder").map((s) => s.id));
-  const kinds = new Set(["integration", "doublon", "contradiction", "flou", "renvoi", "forme"]);
+  const kinds = new Set(["integration", "doublon", "contradiction", "flou", "renvoi", "forme", "fiche"]);
   const findings: Finding[] = [];
   for (const item of raw.findings.slice(0, 20)) {
     const f = (item ?? {}) as Record<string, unknown>;
@@ -295,6 +343,7 @@ export function parseEditPlan(payload: unknown, sections: SectionRow[]): EditPla
       title,
       explanation: typeof f.explanation === "string" ? f.explanation.trim().slice(0, 1200) : "",
       edits,
+      entry_updates: cleanEntryEdits(f.entry_updates),
     });
   }
   return { summary: typeof raw.summary === "string" ? raw.summary.trim().slice(0, 600) : "", findings };

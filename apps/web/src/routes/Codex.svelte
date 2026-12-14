@@ -3,6 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import {
     ApiError,
+    CODEX_CHANGED,
     createEntry,
     extractCodex,
     getBible,
@@ -128,6 +129,17 @@
     selectedId = null;
     setView("bible");
   }
+  // Fiches mises à jour ou créées par un plan appliqué (bible + fiches).
+  function onCodexChanged(e: Event) {
+    if (!codex) return;
+    const changed = (e as CustomEvent<CodexEntry[]>).detail;
+    const known = new Set(codex.entries.map((x) => x.id));
+    codex.entries = [...codex.entries.map((x) => changed.find((c) => c.id === x.id) ?? x), ...changed.filter((c) => !known.has(c.id))];
+  }
+  $effect(() => {
+    window.addEventListener(CODEX_CHANGED, onCodexChanged);
+    return () => window.removeEventListener(CODEX_CHANGED, onCodexChanged);
+  });
   $effect(() => {
     window.addEventListener(XREF_EVENT, onXref);
     return () => window.removeEventListener(XREF_EVENT, onXref);

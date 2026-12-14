@@ -390,12 +390,27 @@ export interface BibleEdit {
   section_title: string;
   preview: { context_before: string; removed: string; added: string; context_after: string };
 }
-export type FindingKind = "integration" | "doublon" | "contradiction" | "flou" | "renvoi" | "forme";
+export type FindingKind = "integration" | "doublon" | "contradiction" | "flou" | "renvoi" | "forme" | "fiche";
+/** Mise à jour (ou création) d'une fiche du codex, proposée avec un plan. */
+export interface EntryUpdate {
+  entry_id: string;
+  kind: string;
+  name: string;
+  summary: string;
+  fields: Array<{ key: string; value: string }>;
+  aliases_add: string[];
+  reason: string;
+  entry_name: string;
+  is_new: boolean;
+  summary_old: string;
+  changes: Array<{ key: string; label: string; old: string; new: string }>;
+}
 export interface Finding {
   kind: FindingKind;
   title: string;
   explanation: string;
   edits: BibleEdit[];
+  entry_updates: EntryUpdate[];
 }
 export interface EditPlan {
   summary: string;
@@ -408,11 +423,14 @@ export const planWriting = (bibleId: string, id: string) =>
   request<EditPlan>(`/bibles/${bibleId}/writing/${id}/plan`, json("POST", {}));
 export const analyzeSection = (bibleId: string, sectionId: string) =>
   request<EditPlan>(`/bibles/${bibleId}/edits/analyze`, json("POST", { section_id: sectionId }));
-export const applyBibleEdits = (bibleId: string, edits: BibleEdit[], proposalId?: string) =>
-  request<{ ok: true; sections: BibleSectionFull[] }>(
+export const applyBibleEdits = (bibleId: string, edits: BibleEdit[], proposalId?: string, entryEdits: EntryUpdate[] = []) =>
+  request<{ ok: true; sections: BibleSectionFull[]; entries: CodexEntry[] }>(
     `/bibles/${bibleId}/edits/apply`,
-    json("POST", { edits, proposal_id: proposalId }),
+    json("POST", { edits, entry_edits: entryEdits, proposal_id: proposalId }),
   );
+
+/** Diffusé quand des fiches ont changé hors de l'atelier ouvert (plans appliqués). */
+export const CODEX_CHANGED = "lf:codex-changed";
 
 // ── Frise chronologique (R5) : lecture de la section Chronologie ──
 export interface TimelineEvent {
