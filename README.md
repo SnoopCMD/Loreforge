@@ -275,13 +275,27 @@ dans le prompt système, qui est le préfixe mis en cache et doit rester identiq
 à l'octet près alors que les joueurs vont et viennent.
 
 Le Souffle, les compétences et les jets appartiennent à un `character_id` ;
-seuls les faits établis et le compteur de tours restent collectifs. Le régime
-de tour est choisi par le MJ, pas par les joueurs :
+seuls les faits établis et le compteur de tours restent collectifs.
 
-```
-<turn_mode value="simultaneous"/>                      dialogue, exploration
-<turn_mode value="sequential" order="Kaelen,Mira"/>    combat, tension
-```
+**Sièges (multi M1).** Chaque personnage assis reçoit une clé stable `J1`…`J8`
+(`src/sessions/seats.ts`), persistée dans le DO. Le MJ lit « [J2] Mira » dans
+le contexte du tour et devant chaque action, et désigne les personnages par
+leur siège dans `scene_update` (énumération fixe du schéma, compatible avec le
+cache). Le serveur traduit en `character_id` ; les joueurs ne voient jamais
+les sièges : options, jet et patch de la scène portent `character` (nom) et
+`character_id`. Le régime de tour est choisi par le MJ via
+`patch.turn_mode` / `patch.turn_order` (sièges) : `simultaneous` pour le
+dialogue et l'exploration, `sequential` pour le combat.
+
+**Un seul canal (multi M1).** À une table, `POST /turn`, `/setup` et
+`/turn/resolve` ne streament plus : ils rendent `202` (`waiting`, `queued` ou
+`resolving`) et TOUT le tour (narration, jets, scène, `done`, `error`) part par
+WebSocket, à tout le monde, auteur compris. Chaque event porte `seq` et
+`epoch` ; un socket qui revient passe `?since=epoch:seq` et reçoit la suite
+(précédée de `resumed`), sinon un `state` complet suivi du tour en cours.
+`/state` donne `cursor`, `seats`, `resolving` et `me` (rôle et personnage du
+membre qui regarde). Un tour raté remet ses actions en attente. Le solo garde
+son flux SSE, inchangé.
 
 Chaque tour se termine sur un bloc d'options **par personnage** (`Mira :` puis
 ses puces) : chacun ne reçoit que le sien, et le bloc entier quitte la prose.

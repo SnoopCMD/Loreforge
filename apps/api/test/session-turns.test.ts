@@ -14,6 +14,7 @@ import {
   mockAnthropicStream,
   mockAnthropicText,
 } from "./anthropic-mock";
+import { derniereNarration, finDuTour } from "./table-helpers";
 
 const BASE = "http://loreforge.test";
 
@@ -94,9 +95,11 @@ async function table(prefix: string): Promise<{
 
   await post(hote, `/api/sessions/${session_id}/start`);
   mockAnthropicStream(["La brume s'ouvre. Que faites-vous ?"]);
-  await (
-    await post(hote, `/api/sessions/${session_id}/setup`, { answers: [] })
-  ).text();
+  await finDuTour(
+    hote,
+    session_id,
+    await post(hote, `/api/sessions/${session_id}/setup`, { answers: [] }),
+  );
 
   return { hote, joueur, sessionId: session_id };
 }
@@ -207,23 +210,24 @@ describe("lot 8.5 — régime simultané", () => {
     expect(attente.status).toBe(202);
 
     const capture = captureAnthropicBody();
-    let texte = "";
+    let etat: Awaited<ReturnType<typeof finDuTour>>;
     try {
       mockAnthropicStream([
         "Kaelen force, Mira couvre.\n\nKaelen :\n- Je pousse plus fort\n" +
           "- Je m'arrête\n\nMira :\n- Je surveille le couloir\n- Je recule",
       ]);
-      texte = await (
-        await post(joueur, `/api/sessions/${sessionId}/turn`, {
-          player_input: "je couvre le couloir",
-        })
-      ).text();
+      const res = await post(joueur, `/api/sessions/${sessionId}/turn`, {
+        player_input: "je couvre le couloir",
+      });
+      // Tour parti : 202 « resolving », la narration arrive par la socket.
+      expect(res.status).toBe(202);
+      etat = await finDuTour(hote, sessionId, res);
     } finally {
       capture.restore();
     }
 
-    // UNE narration, pas deux.
-    expect(texte.match(/event: done/g) ?? []).toHaveLength(1);
+    // UNE narration, pas deux : scène 1 + ce tour.
+    expect(etat.turn_count).toBe(2);
     const payload = JSON.parse(capture.get()) as {
       messages: Array<{ content: unknown }>;
     };
@@ -252,7 +256,7 @@ describe("lot 8.5 — régime simultané", () => {
     expect(etat.submitted).toHaveLength(1);
 
     mockAnthropicStream(["La porte cède. Et maintenant ?"]);
-    await (await post(hote, `/api/sessions/${sessionId}/turn/resolve`)).text();
+    await finDuTour(hote, sessionId, await post(hote, `/api/sessions/${sessionId}/turn/resolve`));
 
     // Tour résolu : plus personne n'est en attente.
     const apres = (await (
@@ -279,8 +283,8 @@ describe("lot 8.5 — régime simultané", () => {
 
     mockAnthropicStream(["Sans attendre, la scène bascule. Et maintenant ?"]);
     const res = await post(hote, `/api/sessions/${sessionId}/turn/resolve`);
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain("la scène bascule");
+    expect(res.status).toBe(202);
+    expect(await derniereNarration(hote, sessionId, res)).toContain("la scène bascule");
   });
 
   it("ne perd jamais une action arrivée pendant une narration", async () => {
@@ -309,10 +313,8 @@ describe("lot 8.5 — régime simultané", () => {
     // Soit le tour part (tout le monde a soumis), soit l'action est mise en
     // file — dans les deux cas elle est acceptée, jamais rejetée.
     expect([200, 202]).toContain(tardif.status);
-    if (tardif.status === 200) {
-      // Le tour est parti : il fallait un mock, on le consomme.
-      await tardif.text();
-    }
+    // Le tour a pu partir (tout le monde a soumis) : on le laisse finir.
+    await finDuTour(joueur, sessionId, tardif);
   });
 });
 
@@ -329,11 +331,13 @@ describe("lot 8.5 — régime séquentiel", () => {
     mockAnthropicStream([
       'Les lames sortent. <turn_mode value="sequential" order="Kaelen,Mira"/> À toi, Kaelen.',
     ]);
-    await (
+    await finDuTour(
+      joueur,
+      sessionId,
       await post(joueur, `/api/sessions/${sessionId}/turn`, {
         player_input: "je dégaine",
-      })
-    ).text();
+      }),
+    );
   }
 
   it("passe en tour par tour sur ordre du MJ, et le dit à la table", async () => {
@@ -347,8 +351,9 @@ describe("lot 8.5 — régime séquentiel", () => {
     });
     // En séquentiel, celui dont c'est le tour est résolu immédiatement : on
     // n'attend personne d'autre.
-    expect(aTon.status).toBe(200);
-    expect(await aTon.text()).toContain("Kaelen frappe.");
+    expect(aTon.status).toBe(202);
+    expect(((await aTon.clone().json()) as { status: string }).status).toBe("resolving");
+    expect(await derniereNarration(hote, sessionId, aTon)).toContain("Kaelen frappe.");
   });
 
   it("refuse une action hors tour sans la mettre en file", async () => {
@@ -371,11 +376,13 @@ describe("lot 8.5 — régime séquentiel", () => {
     const capture = captureAnthropicBody();
     try {
       mockAnthropicStream(["Kaelen frappe seul. Et ensuite ?"]);
-      await (
+      await finDuTour(
+        hote,
+        sessionId,
         await post(hote, `/api/sessions/${sessionId}/turn`, {
           player_input: "je frappe",
-        })
-      ).text();
+        }),
+      );
     } finally {
       capture.restore();
     }
@@ -393,19 +400,21 @@ describe("M8 — défauts relevés en relecture", () => {
     mockAnthropicStream([
       'Les lames sortent. <turn_mode value="sequential" order="Kaelen,Mira"/> À toi, Kaelen.',
     ]);
-    await (
+    await finDuTour(
+      joueur,
+      sessionId,
       await post(joueur, `/api/sessions/${sessionId}/turn`, {
         player_input: "je dégaine",
-      })
-    ).text();
+      }),
+    );
 
     // Kaelen joue son tour…
     mockAnthropicStream(["Kaelen frappe. À Mira."]);
     const tourKael = await post(hote, `/api/sessions/${sessionId}/turn`, {
       player_input: "je frappe",
     });
-    expect(tourKael.status).toBe(200);
-    await tourKael.text();
+    expect(tourKael.status).toBe(202);
+    await finDuTour(hote, sessionId, tourKael);
 
     // …et la main passe VRAIMENT à Mira. Avant correction, l'ordre ne tournait
     // jamais et le combat restait bloqué sur le premier nommé — le prompt
@@ -414,8 +423,8 @@ describe("M8 — défauts relevés en relecture", () => {
     const tourMira = await post(joueur, `/api/sessions/${sessionId}/turn`, {
       player_input: "je riposte",
     });
-    expect(tourMira.status).toBe(200);
-    await tourMira.text();
+    expect(tourMira.status).toBe(202);
+    await finDuTour(joueur, sessionId, tourMira);
 
     // Et Kaelen est de nouveau attendu : l'ordre boucle.
     const horsTour = await post(joueur, `/api/sessions/${sessionId}/turn`, {
@@ -435,20 +444,24 @@ describe("M8 — défauts relevés en relecture", () => {
     mockAnthropicStream([
       'Le fer sonne. <turn_mode value="sequential" order="Kaelen"/>',
     ]);
-    await (
+    await finDuTour(
+      joueur,
+      sessionId,
       await post(joueur, `/api/sessions/${sessionId}/turn`, {
         player_input: "je dégaine",
-      })
-    ).text();
+      }),
+    );
 
     const capture = captureAnthropicBody();
     try {
       mockAnthropicStream(["Kaelen frappe. Et ensuite ?"]);
-      await (
+      await finDuTour(
+        hote,
+        sessionId,
         await post(hote, `/api/sessions/${sessionId}/turn`, {
           player_input: "je frappe le garde",
-        })
-      ).text();
+        }),
+      );
     } finally {
       capture.restore();
     }
@@ -528,8 +541,8 @@ describe("M8 — défauts relevés en relecture", () => {
       player_input: "je reprends",
     });
     // Avant correction : 202 « queued » à jamais, sans aucun recours.
-    expect(res.status).toBe(200);
-    expect(await res.text()).toContain("La table repart.");
+    expect(((await res.clone().json()) as { status: string }).status).toBe("resolving");
+    expect(await derniereNarration(joueur, sessionId, res)).toContain("La table repart.");
   });
 
   it("réserve la réécriture d'un récit à l'hôte", async () => {
@@ -603,8 +616,8 @@ describe("un 202 dit POURQUOI il attend", () => {
     const suite = await post(joueur, `/api/sessions/${sessionId}/turn`, {
       player_input: "je scrute",
     });
-    expect(suite.status).toBe(200);
-    await suite.text();
+    expect(suite.status).toBe(202);
+    await finDuTour(joueur, sessionId, suite);
   });
 
   it("distingue une narration en cours, et dit depuis quand", async () => {
@@ -655,11 +668,13 @@ describe("la continuation d'un jet ne se met pas en file", () => {
     mockAnthropicStream([
       'Mira scrute la membrane. <roll reason="repérer la créature" character="Mira" difficulty="normal" stance="neutral" dice="1" bonuses=""/>',
     ]);
-    await (
+    await finDuTour(
+      joueur,
+      sessionId,
       await post(joueur, `/api/sessions/${sessionId}/turn`, {
         player_input: "je scrute",
-      })
-    ).text();
+      }),
+    );
 
     // Elle lance ses dés…
     const jet = await post(joueur, `/api/sessions/${sessionId}/roll`);
@@ -675,9 +690,10 @@ describe("la continuation d'un jet ne se met pas en file", () => {
     const suite = await post(joueur, `/api/sessions/${sessionId}/turn`, {
       player_input: "",
     });
-    expect(suite.status).toBe(200);
-    expect(suite.headers.get("content-type")).toContain("text/event-stream");
-    expect(await suite.text()).toContain("La créature n'est plus seule.");
+    expect(suite.status).toBe(202);
+    expect(await derniereNarration(joueur, sessionId, suite)).toContain(
+      "La créature n'est plus seule.",
+    );
   });
 
   it("laisse un tour ordinaire attendre la table, lui", async () => {

@@ -99,6 +99,15 @@ import {
 } from "../tts/cartesia";
 import { loadMoodboardAnnex } from "../bibles/moodboard-context";
 import {
+  assignSeats,
+  resolveSeat,
+  seatLabel,
+  seatScene,
+  type SeatedCharacter,
+  type SeatKey,
+  type SeatMap,
+} from "./seats";
+import {
   ACT_SUMMARY_MESSAGE,
   buildActsBlock,
   buildNarratedFromSummary,
@@ -323,7 +332,30 @@ interface TurnMode {
   value: "simultaneous" | "sequential";
   /** Noms de personnages, dans l'ordre de jeu (séquentiel uniquement). */
   order: string[];
+  /**
+   * Clés d'état dans l'ordre de jeu (multi M1). Fait foi quand elle est là ;
+   * sans elle (régime fixé avant les sièges), on retombe sur les noms exacts.
+   */
+  keys?: string[];
 }
+
+/** Un personnage de la table, avec son siège et sa fiche. */
+interface RosterEntry {
+  characterId: string | null;
+  name: string | null;
+  /** Fiche du personnage (mode table uniquement, cf. roster()). */
+  sheet?: string | null;
+  /** Siège (J1…), à une table seulement. */
+  seat?: SeatKey | null;
+}
+
+/**
+ * Events gardés en mémoire pour rattraper un socket qui revient (multi M1).
+ * Un tour fait quelques centaines d'events de narration : la fenêtre couvre
+ * largement une coupure d'écran verrouillé. Au-delà, le client repart de
+ * l'état complet.
+ */
+const EVENT_RING_MAX = 4000;
 
 /**
  * Ce qu'un socket sait de lui-même. Sérialisé sur le socket (et non gardé en
@@ -358,19 +390,10 @@ interface InitPayload {
   opening?: Opening | null;
 }
 
-/**
- * Deux noms de personnage désignent-ils la même personne ? Le MJ écrit l'ordre
- * de tour à la main : accents, casse et espaces ne doivent pas faire refuser
- * l'action d'un joueur dont c'est pourtant le tour.
- */
-function sameName(a: string, b: string): boolean {
-  const norme = (s: string) =>
-    s
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .trim();
-  return norme(a) === norme(b);
+/** Curseur de rattrapage « époque:numéro », ou null s'il est absent ou illisible. */
+function parseCursor(value: string | null): { epoch: string; seq: number } | null {
+  const m = /^([0-9a-f]{1,16}):(\d{1,12})$/i.exec(value ?? "");
+  return m ? { epoch: m[1], seq: Number(m[2]) } : null;
 }
 
 /** Corps JSON facultatif : `null` plutôt qu'une exception s'il est absent. */
@@ -440,12 +463,23 @@ export class GameSession extends DurableObject<Env> {
   private audioInFlight = new Map<number, Promise<ArrayBuffer | null>>();
 
   /** Composition de la table, mémoïsée entre deux requêtes du même DO. */
-  private rosterCache: Array<{
-    characterId: string | null;
-    name: string | null;
-    /** Fiche du personnage (mode table uniquement, cf. roster()). */
-    sheet?: string | null;
-  }> | null = null;
+  private rosterCache: RosterEntry[] | null = null;
+
+  /**
+   * Fil d'events de la table (multi M1). Chaque diffusion reçoit un numéro ;
+   * un socket qui revient donne le dernier qu'il a vu et reçoit la suite. Le
+   * fil vit en mémoire : s'il est perdu (DO évincé, hibernation), l'époque
+   * change et le client repart de l'état complet — jamais d'un fil troué.
+   */
+  private readonly epoch = crypto.randomUUID().slice(0, 8);
+  private seq = 0;
+  private ring: Array<{ seq: number; payload: string }> = [];
+  /**
+   * Premier event du tour en cours de narration, null hors narration. Un
+   * socket qui arrive en plein tour reçoit l'état (d'avant le tour) puis ce
+   * tour depuis ce point : il voit la narration en cours, pas une page figée.
+   */
+  private turnStartSeq: number | null = null;
 
   /**
    * Clôture d'acte en cours, s'il y en a une. Le DO ne sérialise PAS deux
@@ -875,17 +909,35 @@ export class GameSession extends DurableObject<Env> {
     });
     await this.ctx.storage.put("gap_answers", gapAnswers);
 
+    // À une table, la scène 1 part en arrière-plan (réponse 202) : le verrou
+    // empêche qu'un second envoi de l'hôte en lance une seconde.
+    if ((meta.mode ?? "solo") === "table") {
+      if (await this.lockHeld()) {
+        return json({ error: "turn_locked", lock_age_ms: await this.lockAgeMs() }, 409);
+      }
+      await this.ctx.storage.put("turn_lock", Date.now());
+    }
+
     // Le passage en 'playing' n'est commité qu'à la fin de la génération : une
     // scène 1 interrompue laisse la session en 'setup', donc rejouable via
     // POST /setup (le dernier état validé reste l'avant-setup, §résilience).
     const stored = buildSetupMessage(questions, answers, meta.opening);
-    return this.generate(
-      meta,
-      state,
-      { stored, sent: await this.withTurnContext(meta, state, stored) },
-      null,
-      { becomePlaying: true, actor },
-    );
+    try {
+      const res = await this.generate(
+        meta,
+        state,
+        { stored, sent: await this.withTurnContext(meta, state, stored) },
+        null,
+        { becomePlaying: true, actor },
+      );
+      // Refus avant toute narration (clé absente…) : le verrou ne doit pas
+      // rester posé. pump() le lève lui-même dans tous les autres cas.
+      if (!res.ok) await this.releaseLock();
+      return res;
+    } catch (err) {
+      await this.releaseLock();
+      throw err;
+    }
   }
 
   // ── Tour de jeu ───────────────────────────────────────────────────────
@@ -946,20 +998,21 @@ export class GameSession extends DurableObject<Env> {
     }
 
     const mode = await this.turnMode();
-    const roster = await this.roster(meta);
 
     // ── Séquentiel : un seul joueur a la main ────────────────────────────
     //
     // Une action hors tour est REFUSÉE, jamais mise en file : la jouer plus
     // tard la sortirait de son contexte, et le joueur croirait l'avoir perdue.
     if (mode.value === "sequential") {
-      const attendu = await this.expectedPlayer(mode, roster);
-      const monNom = roster.find(
-        (r) => stateKey(r.characterId) === stateKey(actor.characterId),
-      )?.name;
-      if (attendu && monNom && !sameName(attendu, monNom)) {
+      const attendu = await this.expectedPlayer(meta, mode);
+      if (attendu && attendu.key !== stateKey(actor.characterId)) {
         return json(
-          { error: "not_your_turn", awaiting: attendu, order: mode.order },
+          {
+            error: "not_your_turn",
+            awaiting: attendu.name,
+            awaiting_id: attendu.key,
+            order: mode.order,
+          },
           409,
         );
       }
@@ -1125,14 +1178,23 @@ export class GameSession extends DurableObject<Env> {
    * orthographié ne doit pas geler la partie.
    */
   private async expectedPlayer(
+    meta: SessionMeta,
     mode: TurnMode,
-    roster: Array<{ characterId: string | null; name: string | null }>,
-  ): Promise<string | null> {
-    if (mode.order.length === 0) return null;
+  ): Promise<{ key: string; name: string } | null> {
+    const seated = await this.seatedRoster(meta);
+    // L'ordre se lit en clés d'état ; un régime fixé avant les sièges n'a que
+    // des noms, rattachés seulement s'ils sont exacts.
+    const keys =
+      mode.keys ??
+      mode.order
+        .map((nom) => resolveSeat(nom, seated))
+        .filter((k): k is string => k !== null);
+    if (keys.length === 0) return null;
     const start = (await this.ctx.storage.get<number>("turn_order_index")) ?? 0;
-    for (let i = 0; i < mode.order.length; i++) {
-      const nom = mode.order[(start + i) % mode.order.length];
-      if (roster.some((r) => r.name && sameName(r.name, nom))) return nom;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[(start + i) % keys.length];
+      const found = seated.find((r) => r.key === key);
+      if (found) return { key, name: found.name ?? "Joueur" };
     }
     return null;
   }
@@ -1140,14 +1202,14 @@ export class GameSession extends DurableObject<Env> {
   /** Passe la main au suivant dans l'ordre, et le dit à la table. */
   private async advanceTurnOrder(meta: SessionMeta): Promise<void> {
     const mode = await this.turnMode();
-    if (mode.value !== "sequential" || mode.order.length === 0) return;
+    const length = mode.keys?.length ?? mode.order.length;
+    if (mode.value !== "sequential" || length === 0) return;
     const index = (await this.ctx.storage.get<number>("turn_order_index")) ?? 0;
-    await this.ctx.storage.put(
-      "turn_order_index",
-      (index + 1) % mode.order.length,
-    );
-    const suivant = await this.expectedPlayer(mode, await this.roster(meta));
-    if (suivant) this.broadcast("awaiting_player", { name: suivant });
+    await this.ctx.storage.put("turn_order_index", (index + 1) % length);
+    const suivant = await this.expectedPlayer(meta, mode);
+    if (suivant) {
+      this.broadcast("awaiting_player", { name: suivant.name, character_id: suivant.key });
+    }
   }
 
   /** L'hôte force la résolution sans attendre les retardataires. */
@@ -1176,7 +1238,14 @@ export class GameSession extends DurableObject<Env> {
       (await this.ctx.storage.get<PendingAction[]>("pending_actions")) ?? [];
     if (actions.length === 0) return json({ error: "no_pending_action" }, 409);
 
-    await this.ctx.storage.put({ turn_lock: Date.now(), pending_actions: [] });
+    // Les actions en cours de résolution sont gardées à part : si la
+    // narration échoue ou meurt en vol, elles reviennent en attente au lieu
+    // d'être perdues (le joueur n'a plus de flux à qui redemander son texte).
+    await this.ctx.storage.put({
+      turn_lock: Date.now(),
+      pending_actions: [],
+      resolving_actions: actions,
+    });
     await this.ctx.storage.deleteAlarm();
     this.broadcast("turn_locked", {
       characters: actions.map((a) => stateKey(a.characterId)),
@@ -1188,10 +1257,10 @@ export class GameSession extends DurableObject<Env> {
     try {
       const state = await this.loadState(meta);
       const res = await this.resolveNow(meta, state, actions, actor);
-      if (!res.ok) await this.releaseLock();
+      if (!res.ok) await this.restoreActions();
       return res;
     } catch (err) {
-      await this.releaseLock();
+      await this.restoreActions();
       throw err;
     }
   }
@@ -1211,6 +1280,12 @@ export class GameSession extends DurableObject<Env> {
     const nomDe = (characterId: string | null): string | null =>
       roster.find((r) => stateKey(r.characterId) === stateKey(characterId))
         ?.name ?? null;
+    // Devant l'action, le MJ lit le siège ET le nom (« [J2] Mira ») : c'est
+    // le siège qu'il rendra dans scene_update.
+    const etiquette = (characterId: string | null): string | null => {
+      const r = roster.find((x) => stateKey(x.characterId) === stateKey(characterId));
+      return r?.name ? seatLabel(r.seat, r.name) : null;
+    };
 
     const submitted: SubmittedAction[] = [];
     const consumed: RollResult[] = [];
@@ -1227,7 +1302,7 @@ export class GameSession extends DurableObject<Env> {
         // n'y a personne à distinguer, et le message reste celui d'avant le
         // multi à l'octet près.
         characterName:
-          (meta.mode ?? "solo") === "table" ? nomDe(action.characterId) : null,
+          (meta.mode ?? "solo") === "table" ? etiquette(action.characterId) : null,
         text: action.text.trim(),
         rollLine: roll ? buildTurnMessage("", roll) : null,
       });
@@ -1263,9 +1338,43 @@ export class GameSession extends DurableObject<Env> {
     );
   }
 
+  /**
+   * Fiche d'un personnage de la table. À une table, l'audit d'un jet doit
+   * lire la fiche de celui qui lance — pas celle de l'hôte, qui est la fiche
+   * de la session.
+   */
+  private async sheetOf(
+    meta: SessionMeta,
+    characterId: string | null,
+  ): Promise<string | null | undefined> {
+    if ((meta.mode ?? "solo") !== "table" || !characterId) return meta.characterSheet;
+    const r = (await this.roster(meta)).find((x) => x.characterId === characterId);
+    return r?.sheet ?? meta.characterSheet;
+  }
+
   /** Lève le verrou de tour. Idempotent : appelé sur tous les chemins de fin. */
   private async releaseLock(): Promise<void> {
-    await this.ctx.storage.delete("turn_lock");
+    await this.ctx.storage.delete(["turn_lock", "resolving_actions"]);
+  }
+
+  /**
+   * Tour raté (génération en échec, DO évincé en vol) : les actions qu'il
+   * résolvait reviennent en attente, devant celles arrivées entre-temps. Un
+   * joueur qui a réécrit son action depuis garde sa nouvelle version. Le
+   * verrou tombe dans le même geste.
+   */
+  private async restoreActions(): Promise<PendingAction[]> {
+    const resolving =
+      (await this.ctx.storage.get<PendingAction[]>("resolving_actions")) ?? [];
+    const pending =
+      (await this.ctx.storage.get<PendingAction[]>("pending_actions")) ?? [];
+    const restored = [
+      ...resolving.filter((a) => !pending.some((p) => p.userId === a.userId)),
+      ...pending,
+    ];
+    await this.ctx.storage.put("pending_actions", restored);
+    await this.releaseLock();
+    return restored;
   }
 
   /**
@@ -1278,7 +1387,7 @@ export class GameSession extends DurableObject<Env> {
     if (!posed) return false;
     if (Date.now() - posed < TURN_LOCK_TTL_MS) return true;
     console.error("[game-session] verrou de tour périmé, purgé");
-    await this.releaseLock();
+    await this.restoreActions();
     return false;
   }
 
@@ -1345,7 +1454,11 @@ export class GameSession extends DurableObject<Env> {
     const ready = Boolean(me.pending_roll && me.pending_roll_final);
     const final = ready
       ? request
-      : await this.auditedRoll(meta, applySkillTiers(request, me.skills));
+      : await this.auditedRoll(
+          meta,
+          applySkillTiers(request, me.skills),
+          await this.sheetOf(meta, actor.characterId),
+        );
     const result = performRoll(final);
     me.last_roll = result;
     me.pending_roll = null;
@@ -1372,8 +1485,10 @@ export class GameSession extends DurableObject<Env> {
   private async auditedRoll(
     meta: SessionMeta,
     request: RollRequest,
+    /** Fiche de CELUI qui lance ; celle de la session par défaut (solo). */
+    sheet: string | null | undefined = meta.characterSheet,
   ): Promise<RollRequest> {
-    const traits = sheetTraits(meta.characterSheet);
+    const traits = sheetTraits(sheet ?? null);
     if (!needsRollAudit(request, traits)) return request;
 
     try {
@@ -1515,6 +1630,15 @@ export class GameSession extends DurableObject<Env> {
         : null,
       last_roll: principal.last_roll,
       character_id: stateKey(meta.characterId),
+      // Sièges de la table (multi M1) : clé d'état → J1…, pour qu'un client
+      // retrouve le groupe d'options et le personnage visé sans deviner.
+      seats: (await this.ctx.storage.get<SeatMap>("seats")) ?? {},
+      // Curseur du fil d'events : un client qui a lu cet état ouvre son socket
+      // avec `since` et ne reçoit que ce qui suit.
+      cursor: { epoch: this.epoch, seq: this.seq },
+      // Une narration est en cours : un client qui recharge le dit au lieu
+      // d'offrir la saisie (la suite arrive par le socket).
+      resolving: await this.lockHeld(),
       characters: Object.fromEntries(
         Object.entries(state.characters ?? {}).map(([key, cs]) => [
           key,
@@ -2118,6 +2242,23 @@ export class GameSession extends DurableObject<Env> {
     const characterId = request.headers.get("x-lf-character-id") || null;
     if (!userId) return json({ error: "unauthenticated_socket" }, 401);
 
+    // Rattrapage (multi M1) : le client qui revient dit le dernier event vu,
+    // « époque:numéro ». Même époque et fil encore couvert : il reçoit la
+    // suite, rien de plus. Sinon il repart de l'état complet.
+    const since = parseCursor(new URL(request.url).searchParams.get("since"));
+    const oldest = this.ring[0]?.seq ?? this.seq + 1;
+    const resumable =
+      since !== null &&
+      since.epoch === this.epoch &&
+      since.seq <= this.seq &&
+      since.seq >= oldest - 1;
+
+    // L'état se lit AVANT d'accepter le socket : sinon un event diffusé
+    // pendant cette lecture lui arriverait avant l'état qu'il complète.
+    const snapshot = resumable
+      ? null
+      : await this.publicState(meta, await this.loadState(meta));
+
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
@@ -2128,10 +2269,16 @@ export class GameSession extends DurableObject<Env> {
     // des sockets nus, et c'est la seule façon de savoir qui est au bout.
     server.serializeAttachment({ userId, role, characterId } satisfies SocketInfo);
 
-    const state = await this.loadState(meta);
-    // Un socket qui arrive — ou qui revient d'une hibernation, d'un écran
-    // verrouillé — repart de l'état courant, sans rien rejouer.
-    this.sendTo(server, "state", await this.publicState(meta, state));
+    if (snapshot) {
+      // Un socket qui arrive — ou qui revient d'une hibernation — repart de
+      // l'état courant ; en plein tour, il reçoit aussi ce tour depuis son
+      // début, pour voir la narration en cours plutôt qu'une page figée.
+      this.sendTo(server, "state", snapshot);
+      if (this.turnStartSeq !== null) this.replay(server, this.turnStartSeq - 1);
+    } else {
+      this.sendTo(server, "resumed", { since: since!.seq });
+      this.replay(server, since!.seq);
+    }
     this.sendTo(server, "presence", { members: this.presence() });
     // Un socket qui s'ouvre signale souvent une arrivée à la table.
     this.forgetRoster();
@@ -2159,9 +2306,27 @@ export class GameSession extends DurableObject<Env> {
     return [...seen.values()];
   }
 
+  /** Renvoie à un socket les events du fil postérieurs à `after`. */
+  private replay(ws: WebSocket, after: number): void {
+    for (const entry of this.ring) {
+      if (entry.seq <= after) continue;
+      try {
+        ws.send(entry.payload);
+      } catch (err) {
+        console.error("[game-session] rattrapage WS :", err);
+        return;
+      }
+    }
+  }
+
+  /**
+   * Message pour un seul socket. Il ne prend pas de numéro (il n'est pas dans
+   * le fil) mais porte le curseur courant : un état reçu vaut « j'ai tout vu
+   * jusqu'ici ».
+   */
   private sendTo(ws: WebSocket, event: string, data: unknown): void {
     try {
-      ws.send(JSON.stringify({ event, data }));
+      ws.send(JSON.stringify({ event, data, seq: this.seq, epoch: this.epoch }));
     } catch (err) {
       // Socket mort : jamais fatal, et surtout jamais propagé à l'appelant.
       console.error(`[game-session] envoi WS :`, err);
@@ -2181,7 +2346,12 @@ export class GameSession extends DurableObject<Env> {
     data: unknown,
     opts: { exclude?: WebSocket; excludeUser?: string | null } = {},
   ): void {
-    const payload = JSON.stringify({ event, data });
+    const seq = ++this.seq;
+    const payload = JSON.stringify({ event, data, seq, epoch: this.epoch });
+    this.ring.push({ seq, payload });
+    if (this.ring.length > EVENT_RING_MAX) {
+      this.ring.splice(0, this.ring.length - EVENT_RING_MAX);
+    }
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === opts.exclude) continue;
       if (opts.excludeUser && this.socketInfo(ws)?.userId === opts.excludeUser) {
@@ -2264,9 +2434,16 @@ export class GameSession extends DurableObject<Env> {
     const system = await this.systemBlocks(meta);
     const messages = await this.buildMessages(text.sent);
 
-    const { readable, writable } = new TransformStream();
-    // Le DO reste actif tant que la réponse streamée est ouverte.
-    void this.pump(
+    // À une table, UN seul transport (multi M1) : tout le monde, auteur de
+    // l'action compris, reçoit le tour par WebSocket. La requête rend tout de
+    // suite un 202 ; la narration continue ici, et le DO reste en vie tant que
+    // le flux sortant vers le modèle est ouvert. Deux chemins de fin de tour
+    // (SSE pour l'un, socket pour les autres) avaient divergé trois fois.
+    const table = (meta.mode ?? "solo") === "table";
+    const { readable, writable } = table
+      ? { readable: null, writable: new WritableStream() }
+      : new TransformStream();
+    const running = this.pump(
       writable,
       meta,
       state,
@@ -2278,7 +2455,20 @@ export class GameSession extends DurableObject<Env> {
       opts.actor ?? { userId: null, characterId: null },
       opts.actingCharacters ?? [],
       opts.talk ?? null,
+      table,
     );
+    if (!readable) {
+      this.ctx.waitUntil(running);
+      return json(
+        {
+          status: "resolving",
+          characters: (opts.actingCharacters ?? []).map((c) => c.key),
+        },
+        202,
+      );
+    }
+    // Le DO reste actif tant que la réponse streamée est ouverte.
+    void running;
 
     return new Response(readable, {
       headers: {
@@ -2301,9 +2491,11 @@ export class GameSession extends DurableObject<Env> {
     actor: Actor,
     actingCharacters: Array<{ key: string; name: string | null }>,
     talk: Talk | null = null,
+    table = false,
   ): Promise<void> {
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
+    let failed = false;
 
     // Commentaire SSE : le parser du client l'ignore (ni `event:` ni `data:`),
     // mais il repousse son timeout d'inactivité — c'est tout ce qu'on demande.
@@ -2313,8 +2505,12 @@ export class GameSession extends DurableObject<Env> {
       clearInterval(battement);
       battement = null;
     };
+    // Le signe de vie sert le flux SSE du solo ; à une table, personne ne
+    // tient de flux (le socket a son propre battement).
     const signeDeVie = () =>
-      writer.write(encoder.encode(`: attente du narrateur\n\n`));
+      table
+        ? Promise.resolve()
+        : writer.write(encoder.encode(`: attente du narrateur\n\n`));
     // Un seul geste, deux transports : le SSE pour l'auteur du tour (qui tient
     // la requête ouverte) et le WebSocket pour le reste de la table. L'auteur
     // est exclu de la diffusion, sinon il verrait tout en double s'il a aussi
@@ -2322,11 +2518,19 @@ export class GameSession extends DurableObject<Env> {
     const send = (event: string, data: unknown) => {
       // Le flux parle : plus besoin de le tenir éveillé à la main.
       stopBattement();
+      if (table) {
+        // Tout le monde, l'auteur du tour compris : un seul chemin.
+        this.broadcast(event, data);
+        return Promise.resolve();
+      }
       this.broadcast(event, data, { excludeUser: actor.userId });
       return writer.write(
         encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
       );
     };
+    // Les sièges de la table : le MJ désigne les personnages par J1, J2…
+    // Une lecture ratée ne bloque pas le tour : tout revient alors à l'acteur.
+    const seated = await this.seatedRoster(meta).catch((): SeatedCharacter[] => []);
 
     try {
       // Le tout premier octet part AVANT l'appel au modèle : le client arme son
@@ -2337,6 +2541,8 @@ export class GameSession extends DurableObject<Env> {
         void signeDeVie().catch(() => {});
       }, FIRST_TOKEN_HEARTBEAT_MS);
 
+      // Un socket qui arrive maintenant reçoit l'état, puis ce tour d'ici.
+      if (table) this.turnStartSeq = this.seq + 1;
       this.broadcast("turn_resolving", {
         characters: actingCharacters.map((c) => c.key),
       });
@@ -2364,19 +2570,15 @@ export class GameSession extends DurableObject<Env> {
       // réécrits à la persistance. Ce qui a bougé ailleurs pendant la
       // narration (un jet lancé par un autre joueur) doit survivre.
       const touches = new Set<string>([defautKey]);
-      // À une table, le MJ dit de QUI il parle via l'attribut `character`.
-      // Sans attribut — cas du solo, et du tour où il n'y a pas d'ambiguïté —
-      // la balise revient au personnage qui vient d'agir.
-      const cible = (nom?: string): CharacterState => {
-        const trouve = nom
-          ? actingCharacters.find((c) => c.name && sameName(c.name, nom))
-          : undefined;
-        return characterState(state, trouve?.key ?? defautKey);
-      };
-      const cleDe = (nom?: string): string =>
-        (nom
-          ? actingCharacters.find((c) => c.name && sameName(c.name, nom))?.key
-          : undefined) ?? defautKey;
+      // À une table, le MJ dit de QUI il parle par son siège (J2), ou par son
+      // nom exact dans une partie commencée avant les sièges. Sans rien — cas
+      // du solo, et du tour sans ambiguïté — l'état revient au personnage qui
+      // vient d'agir. Tout le roster compte, pas seulement ceux qui ont agi :
+      // le MJ peut demander un jet à quelqu'un qui n'a rien soumis.
+      const cleDe = (qui?: string): string =>
+        (table ? resolveSeat(qui, seated) : null) ?? defautKey;
+      const cible = (qui?: string): CharacterState =>
+        characterState(state, cleDe(qui));
       const me = characterState(state, defautKey);
       const inventions =
         (await this.ctx.storage.get<Invention[]>("inventions")) ?? [];
@@ -2405,6 +2607,7 @@ export class GameSession extends DurableObject<Env> {
               const request = await this.auditedRoll(
                 meta,
                 applySkillTiers(normalizeRollRequest(event.request), pj.skills ?? []),
+                await this.sheetOf(meta, cleDe(event.character)),
               );
               pj.pending_roll = request;
               pj.pending_roll_final = true;
@@ -2424,24 +2627,34 @@ export class GameSession extends DurableObject<Env> {
               });
               break;
             }
-            case "turn_mode":
+            case "turn_mode": {
               // C'est le MJ qui sait quand un combat commence. Le régime est
               // persisté : il vaut pour les tours suivants, pas seulement
-              // celui-ci.
+              // celui-ci. L'ordre arrive en sièges : il est rangé en clés
+              // d'état (qui font foi) et en noms (pour l'affichage).
               ordreVientDEtreFixe = true;
+              const keys = [
+                ...new Set(
+                  event.order
+                    .map((qui) => resolveSeat(qui, seated))
+                    .filter((k): k is string => k !== null),
+                ),
+              ];
+              const order = keys.map(
+                (k) => seated.find((r) => r.key === k)?.name ?? "Joueur",
+              );
               await this.ctx.storage.put({
-                turn_mode: {
-                  value: event.value,
-                  order: event.order,
-                } satisfies TurnMode,
+                turn_mode: { value: event.value, order, keys } satisfies TurnMode,
                 // Nouvel ordre : on repart de son premier nom.
                 turn_order_index: 0,
               });
               await send("turn_mode_changed", {
                 value: event.value,
-                order: event.order,
+                order,
+                order_ids: keys,
               });
               break;
+            }
             case "scene_break":
               sceneBreak = true;
               await send("scene_break", {});
@@ -2545,7 +2758,11 @@ export class GameSession extends DurableObject<Env> {
       let display = raw;
       if (scene) {
         await handle({ text: "", events: sceneEvents(scene) });
-        const options = renderChoices(scene.choices);
+        // Ce que les joueurs reçoivent : des noms et des character_id, jamais
+        // les sièges, qui ne servent qu'entre le MJ et le serveur. Le solo
+        // garde sa scène telle quelle.
+        const shown = table ? seatScene(scene, seated) : scene;
+        const options = renderChoices(shown.choices);
         if (options) {
           const joined = (raw.trim() ? "\n\n" : "") + options;
           await send("narration", { text: joined });
@@ -2576,7 +2793,7 @@ export class GameSession extends DurableObject<Env> {
           location: scene.location,
           present: scene.present,
           hotspots: scene.hotspots,
-          choices: scene.choices,
+          choices: shown.choices,
           refs,
           // Conversation en cours, pour la rouvrir à la reprise.
           talk: talk && talk.phase !== "close" ? talk.with : null,
@@ -2591,7 +2808,7 @@ export class GameSession extends DurableObject<Env> {
           pnj: `${refs.present.filter((p) => p.id).length}/${refs.present.length}`,
           codex: (await this.ensureCodex(meta.bibleId)).length,
         });
-        await send("scene", { ...scene, refs });
+        await send("scene", { ...shown, refs });
       }
 
       // Garde-fou de fin de tour (§7) : si le tour retombe fermé (ni question
@@ -2658,6 +2875,9 @@ export class GameSession extends DurableObject<Env> {
       state.turn_count = frais.turn_count;
 
       if (becomePlaying) meta.status = "playing";
+      // Le tour devient de l'état : un socket qui arrive désormais le lit
+      // dans /state, il ne doit plus le recevoir en events en plus.
+      this.turnStartSeq = null;
       await this.ctx.storage.put({
         [turnKey(stored)]: {
           role: "user",
@@ -2690,12 +2910,13 @@ export class GameSession extends DurableObject<Env> {
       // Séquentiel : la main passe au suivant maintenant que le tour est joué.
       if (!ordreVientDEtreFixe) await this.advanceTurnOrder(meta);
       else {
-        const suivant = await this.expectedPlayer(
-          await this.turnMode(),
-          await this.roster(meta),
-        );
-        if (suivant) this.broadcast("awaiting_player", { name: suivant });
+        const suivant = await this.expectedPlayer(meta, await this.turnMode());
+        if (suivant) {
+          this.broadcast("awaiting_player", { name: suivant.name, character_id: suivant.key });
+        }
       }
+      // Les actions résolues sont désormais dans l'histoire.
+      await this.ctx.storage.delete("resolving_actions");
 
       await send("done", {
         turn: state.turn_count,
@@ -2735,6 +2956,7 @@ export class GameSession extends DurableObject<Env> {
       }
     } catch (err) {
       console.error(`[game-session] génération ${meta.sessionId} :`, err);
+      failed = true;
       try {
         // La RAISON voyage avec l'erreur. Sans elle, une clé absente, un quota
         // dépassé et une coupure réseau donnent au joueur le même bandeau
@@ -2745,17 +2967,30 @@ export class GameSession extends DurableObject<Env> {
       }
     } finally {
       stopBattement();
+      this.turnStartSeq = null;
       // Le verrou tombe au succès comme à l'échec : une génération ratée ne
-      // doit pas geler la table pour toujours.
-      await this.releaseLock();
+      // doit pas geler la table pour toujours. À une table, les actions du
+      // tour raté reviennent en attente : personne ne tient de flux pour les
+      // renvoyer, elles doivent survivre côté serveur.
+      if (table && failed) {
+        const restored = await this.restoreActions();
+        this.broadcast("turn_waiting", {
+          submitted: restored.map((a) => stateKey(a.characterId)),
+          queued: false,
+          failed: true,
+        });
+      } else {
+        await this.releaseLock();
+      }
       try {
         await writer.close();
       } catch {
         // idem
       }
       // Actions arrivées pendant la narration : elles n'ont jamais été
-      // perdues, elles composent le tour suivant.
-      await this.drainQueuedActions(meta);
+      // perdues, elles composent le tour suivant. Pas après un échec : on ne
+      // relance pas en boucle un narrateur en panne, la table rejouera.
+      if (!failed) await this.drainQueuedActions(meta);
     }
   }
 
@@ -2827,15 +3062,7 @@ export class GameSession extends DurableObject<Env> {
    * MJ doit savoir à qui il s'adresse. Une session d'avant la table partagée
    * (aucune ligne de membre) retombe sur le personnage de la session.
    */
-  private async roster(
-    meta: SessionMeta,
-  ): Promise<
-    Array<{
-      characterId: string | null;
-      name: string | null;
-      sheet?: string | null;
-    }>
-  > {
+  private async roster(meta: SessionMeta): Promise<RosterEntry[]> {
     // Mémoïsé pour la durée du tour : il était relu deux fois par tour (une
     // pour assembler les actions, une pour le contexte), y compris en solo où
     // la réponse tient en une ligne et ne change jamais.
@@ -2856,15 +3083,41 @@ export class GameSession extends DurableObject<Env> {
     // tout le point. En solo elle est déjà dans le prompt système — la
     // répéter changerait le message de tour pour rien.
     const table = (meta.mode ?? "solo") === "table";
+    // Sièges (multi M1) : donnés à la première apparition d'un personnage et
+    // persistés, pour que J2 reste la même personne toute la partie.
+    let seats: SeatMap = {};
+    if (table) {
+      const assis = results
+        .filter((r) => r.character_id)
+        .map((r) => stateKey(r.character_id));
+      const stored = (await this.ctx.storage.get<SeatMap>("seats")) ?? {};
+      const next = assignSeats(stored, assis);
+      seats = next.seats;
+      if (next.changed) await this.ctx.storage.put("seats", seats);
+    }
     this.rosterCache =
       results.length === 0
         ? [{ characterId: meta.characterId, name: meta.characterName }]
         : results.map((r) => ({
             characterId: r.character_id,
             name: r.name,
-            ...(table ? { sheet: r.sheet_json } : {}),
+            ...(table
+              ? {
+                  sheet: r.sheet_json,
+                  seat: r.character_id ? (seats[stateKey(r.character_id)] ?? null) : null,
+                }
+              : {}),
           }));
     return this.rosterCache;
+  }
+
+  /** La table vue par le rattachement des sièges : clé d'état, siège, nom. */
+  private async seatedRoster(meta: SessionMeta): Promise<SeatedCharacter[]> {
+    return (await this.roster(meta)).map((r) => ({
+      key: stateKey(r.characterId),
+      seat: r.seat ?? null,
+      name: r.name,
+    }));
   }
 
   /** À invalider dès que la composition de la table peut avoir changé. */

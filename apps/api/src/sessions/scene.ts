@@ -27,6 +27,7 @@ import {
   type QuestStatus,
   type QuestUpdate,
 } from "./journal";
+import { SEAT_KEYS } from "./seats";
 
 export const SCENE_TOOL_NAME = "scene_update";
 
@@ -41,6 +42,16 @@ const MAX_LABEL = 200;
 
 const str = { type: "string" } as const;
 const strList = { type: "array", items: str } as const;
+/**
+ * Personnage visé : un siège (J1…J8) tel que le CONTEXTE DU TOUR le donne,
+ * vide en solo. L'énumération est FIXE (jamais les noms réels) : le schéma de
+ * l'outil fait partie du préfixe mis en cache.
+ */
+const seat = {
+  type: "string",
+  enum: ["", ...SEAT_KEYS],
+  description: "Siège du personnage (J1, J2…) ; vide en solo.",
+} as const;
 
 /**
  * Définition de l'outil. Strict : l'API garantit un objet conforme au schéma,
@@ -65,13 +76,13 @@ export const SCENE_TOOL: Anthropic.Tool = {
       choices: {
         type: "array",
         description:
-          "Options de fin de tour. Solo : un seul groupe, character vide. Table : un groupe par personnage pouvant agir.",
+          "Options de fin de tour. Solo : un seul groupe, character vide. Table : un groupe par personnage pouvant agir, character = son siège.",
         items: {
           type: "object",
           additionalProperties: false,
           required: ["character", "options"],
           properties: {
-            character: str,
+            character: seat,
             options: { ...strList, description: "2 ou 3 options, première personne, présent." },
           },
         },
@@ -84,7 +95,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
           additionalProperties: false,
           required: ["character", "reason", "difficulty", "stance", "bonuses", "skills"],
           properties: {
-            character: str,
+            character: seat,
             reason: str,
             difficulty: { type: "string", enum: [...DIFFICULTIES] },
             stance: { type: "string", enum: [...STANCES] },
@@ -125,7 +136,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
               type: "object",
               additionalProperties: false,
               required: ["character", "delta"],
-              properties: { character: str, delta: { type: "integer" } },
+              properties: { character: seat, delta: { type: "integer" } },
             },
           },
           skills: {
@@ -135,7 +146,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
               additionalProperties: false,
               required: ["character", "name", "tier", "note"],
               properties: {
-                character: str,
+                character: seat,
                 name: str,
                 tier: { type: "string", enum: [...SKILL_TIERS] },
                 note: str,
@@ -182,7 +193,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
             },
           },
           turn_mode: { type: "string", enum: ["unchanged", "simultaneous", "sequential"] },
-          turn_order: strList,
+          turn_order: { type: "array", items: { type: "string", enum: [...SEAT_KEYS] } },
           scene_break: { type: "boolean" },
         },
       },

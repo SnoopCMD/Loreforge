@@ -21,6 +21,7 @@ import {
   mockAnthropicStream,
   mockAnthropicText,
 } from "./anthropic-mock";
+import { finDuTour } from "./table-helpers";
 import { buildSystemPrompt, buildTurnContext } from "../src/sessions/prompt";
 import { initialGameState } from "../src/sessions/rules";
 
@@ -376,9 +377,11 @@ describe("le moteur sait qui est à la table", () => {
     expect((await post(hote, `/api/sessions/${sessionId}/start`)).status).toBe(200);
 
     mockAnthropicStream(["La brume s'ouvre. Que faites-vous ?"]);
-    await (
-      await post(hote, `/api/sessions/${sessionId}/setup`, { answers: [] })
-    ).text();
+    await finDuTour(
+      hote,
+      sessionId,
+      await post(hote, `/api/sessions/${sessionId}/setup`, { answers: [] }),
+    );
 
     // Simultané : le tour part quand tout le monde a soumis.
     const attente = await post(hote, `/api/sessions/${sessionId}/turn`, {
@@ -390,8 +393,8 @@ describe("le moteur sait qui est à la table", () => {
     const resolu = await post(joueur, `/api/sessions/${sessionId}/turn`, {
       player_input: "je lis les vents",
     });
-    expect(resolu.status).toBe(200);
-    await resolu.text();
+    expect(resolu.status).toBe(202);
+    await finDuTour(joueur, sessionId, resolu);
 
     // Le cœur du bug : le MJ improvisait des personnages qui existaient déjà.
     const envoye = texteEnvoye();
@@ -399,6 +402,9 @@ describe("le moteur sait qui est à la table", () => {
     expect(envoye).toContain("lecture des vents");
     expect(envoye).toContain("Kael");
     expect(envoye).toContain("Mira");
+    // Chacun avec son siège : c'est par lui que le MJ le désignera.
+    expect(envoye).toMatch(/\[J1\] [^\n]*Kael/);
+    expect(envoye).toMatch(/\[J2\] [^\n]*Mira/);
     expect(envoye).not.toContain("improvise une fiche minimale");
 
     // …et elles voyagent dans le contexte de tour, JAMAIS dans le prompt

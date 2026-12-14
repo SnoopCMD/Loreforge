@@ -7,6 +7,7 @@ import {
   type RichnessGap,
   type RichnessScores,
 } from "../richness/logic";
+import { seatLabel, type SeatKey } from "./seats";
 import {
   characterState,
   describeOutcome,
@@ -442,17 +443,20 @@ Le message du tour te transmet les actions de chacun, attribuées par nom.
 Résous-les DANS LA MÊME narration, en tenant compte de leurs interactions
 (deux joueurs qui tentent la même chose, ou l'un qui contrarie l'autre).
 
-Quand un changement d'état de scene_update concerne un personnage précis
-(Souffle, compétence, jet), mets son nom dans le champ character. Laisse-le
-vide seulement s'il n'y a aucune ambiguïté : il s'applique alors au personnage
-qui vient d'agir.
+Chaque personnage a un SIÈGE (J1, J2…), donné entre crochets dans le
+CONTEXTE DU TOUR et devant chaque action (« [J2] Mira : … »). Dans
+scene_update, character désigne TOUJOURS un personnage par son siège, jamais
+par son nom. Quand un changement d'état concerne un personnage précis
+(Souffle, compétence, jet), mets son siège dans character. Laisse-le vide
+seulement s'il n'y a aucune ambiguïté : il s'applique alors au personnage qui
+vient d'agir. Dans la narration, en revanche, appelle-les par leur nom : les
+sièges ne se disent jamais aux joueurs.
 
 == FIN DE TOUR À UNE TABLE ==
 La règle des options vaut POUR CHACUN, séparément : dans choices, un groupe par
 personnage pouvant agir — 2 ou 3 options chacun, taillées pour CE personnage
-(sa fiche, sa position dans la scène, ce qu'il vient de faire). Écris le nom
-dans character EXACTEMENT comme le CONTEXTE DU TOUR te le donne : c'est lui
-qui décide à qui vont les options.
+(sa fiche, sa position dans la scène, ce qu'il vient de faire). Son siège dans
+character décide à qui vont les options.
 
 Les trois règles du solo tiennent ici aussi, et n'admettent pas d'exception :
 première personne (« J'écoute derrière la porte »), actions du personnage
@@ -466,7 +470,7 @@ savoir quand une scène change de nature, via patch.turn_mode :
   propose son action, tu les résous ensemble.
 - sequential : combat, poursuite, toute scène où l'ordre compte. Un seul
   joueur a la main à la fois, dans l'ordre que tu donnes en entier dans
-  patch.turn_order, avec les noms exacts des personnages. Si l'initiative doit
+  patch.turn_order, par leurs sièges (J1, J2…). Si l'initiative doit
   être tirée, demande d'abord les jets, puis fixe l'ordre au tour suivant.
 - unchanged : tous les autres tours. Ne change le régime QUE lorsqu'il change
   vraiment : au début d'un combat, et à sa fin pour revenir en simultané.`;
@@ -535,6 +539,8 @@ ${opts.journal ? opts.journal + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU 
 export interface TurnCharacter {
   key: string;
   name: string | null;
+  /** Siège à la table (J1…), donné au MJ devant le nom. */
+  seat?: SeatKey | null;
   /** Fiche JSON, à une table seulement : en solo elle est déjà au système. */
   sheet?: string | null;
   state: CharacterState;
@@ -547,7 +553,8 @@ function describeCharacter(character: TurnCharacter, withName: boolean): string 
         .map((s) => `- ${s.name} — ${s.tier}${s.note ? ` (${s.note})` : ""}`)
         .join("\n")
     : "- (aucune pour l'instant)";
-  const entete = withName && character.name ? `${character.name} —\n` : "";
+  const entete =
+    withName && character.name ? `${seatLabel(character.seat, character.name)} —\n` : "";
   // Sans fiche fournie (solo), la sortie reste identique à l'octet près.
   const fiche = character.sheet ? `Fiche : ${character.sheet}\n` : "";
   return `${entete}${fiche}Souffle : ${st.souffle}/${SOUFFLE_MAX}
@@ -562,11 +569,13 @@ export function turnCharacters(
     characterId: string | null;
     name: string | null;
     sheet?: string | null;
+    seat?: SeatKey | null;
   }>,
 ): TurnCharacter[] {
   return members.map((m) => ({
     key: stateKey(m.characterId),
     name: m.name,
+    ...(m.seat ? { seat: m.seat } : {}),
     ...(m.sheet ? { sheet: m.sheet } : {}),
     state: characterState(state, m.characterId),
   }));
@@ -680,7 +689,8 @@ export const RELANCE_MESSAGE = `Termine ce tour par un bloc de 2-3 options à pu
 la narration précédente. Chaque option est une réponse du joueur, à la première
 personne et au présent (« Je recule vers la ruelle »), et ne décrit qu'une
 action de SON personnage — jamais la réaction d'un PNJ. À une table, un bloc
-par personnage pouvant agir, précédé de son nom seul suivi de deux-points.
+par personnage pouvant agir, précédé de son nom seul (sans siège) suivi de
+deux-points.
 Réponds uniquement avec ces options, sans phrase d'introduction et sans
 aucune balise.`;
 

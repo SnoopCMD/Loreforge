@@ -471,9 +471,10 @@ sessions.get("/:id/ws", async (c) => {
   headers.set("x-lf-role", found.role);
   headers.set("x-lf-character-id", found.characterId ?? "");
 
-  return stubFor(c, found.row.id).fetch(
-    new Request("https://do/ws", { method: "GET", headers }),
-  );
+  // Curseur de rattrapage (multi M1), relayé tel quel : le DO le valide.
+  const since = c.req.query("since");
+  const url = since ? `https://do/ws?since=${encodeURIComponent(since)}` : "https://do/ws";
+  return stubFor(c, found.row.id).fetch(new Request(url, { method: "GET", headers }));
 });
 
 // POST /api/sessions/:id/start (hôte) — lance la partie depuis le lobby, ou
@@ -811,11 +812,19 @@ sessions.get("/:id/state", async (c) => {
     c.env.GAME_SESSIONS.idFromString(row.id),
   );
   const res = await stub.fetch("https://do/state");
-  if (row.status !== "finished" || !res.ok) return res;
+  if (!res.ok) return res;
 
+  const snapshot = (await res.json()) as Record<string, unknown>;
+  // Qui regarde (multi M1) : à une table, le personnage de la session est
+  // celui de l'hôte ; chaque client doit savoir lequel est le sien pour
+  // prendre ses options, son Souffle et ses jets — sans le deviner.
+  snapshot.me = {
+    user_id: c.get("user").id,
+    role: found.role,
+    character_id: found.characterId,
+  };
   // Session finie : le snapshot du DO n'a pas le résumé —
   // on le fusionne depuis D1 pour que l'écran de fin survive au refresh.
-  const snapshot = (await res.json()) as Record<string, unknown>;
-  snapshot.summary_md = row.summary_md;
+  if (row.status === "finished") snapshot.summary_md = row.summary_md;
   return c.json(snapshot);
 });

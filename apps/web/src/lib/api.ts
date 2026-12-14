@@ -136,6 +136,10 @@ const MESSAGES: Record<string, string> = {
   narrator_not_configured: "Le narrateur n'est pas configuré sur ce serveur.",
   invalid_status: "La partie n'est plus dans cet état : rechargez la page.",
   roll_already_pending: "Un jet attend déjà d'être joué.",
+  not_your_turn: "Ce n'est pas encore votre tour.",
+  character_required: "Choisissez d'abord votre personnage.",
+  turn_locked: "Le narrateur est déjà en train de raconter.",
+  no_pending_action: "Aucune action en attente.",
   summary_failed: "Le résumé de fin n'a pas pu être écrit. Réessayez.",
   generation_failed: "Le narrateur s'est interrompu. Relancez votre action.",
   stream_timeout: "Le narrateur ne répond plus. Relancez votre action.",
@@ -839,6 +843,8 @@ export interface Hotspot {
 
 export interface ChoiceGroup {
   character: string | null;
+  /** Personnage visé (à une table) ; null quand le groupe vaut pour tous. */
+  character_id?: string | null;
   options: string[];
 }
 
@@ -880,6 +886,20 @@ export interface SessionState {
   act_index: number;
   acts_closed: number;
   journal?: Journal;
+  /** Personnage de la session (celui de l'hôte à une table). */
+  character_id?: string;
+  /** État de chaque personnage de la table, par clé d'état. */
+  characters?: Record<string, TableCharacterState>;
+  /** Clés d'état des personnages dont l'action attend la résolution. */
+  submitted?: string[];
+  /** Sièges de la table (clé d'état → J1…). */
+  seats?: Record<string, string>;
+  /** Curseur du fil d'events : à redonner au socket pour ne rien rejouer. */
+  cursor?: TableCursor;
+  /** Une narration est en cours (la suite arrive par le socket). */
+  resolving?: boolean;
+  /** Le membre qui regarde : son rôle et le personnage qu'il incarne. */
+  me?: { user_id: string; role: "host" | "player"; character_id: string | null };
   log: Array<{
     role: "gm" | "player";
     text: string;
@@ -888,6 +908,38 @@ export interface SessionState {
   }>;
   summary_md?: string | null;
 }
+
+export interface TableCharacterState {
+  souffle: number;
+  skills: SkillEntry[];
+  pending_roll: RollRequest | null;
+  last_roll: RollResult | null;
+}
+
+export interface TableCursor {
+  epoch: string;
+  seq: number;
+}
+
+/**
+ * Réponse d'une action à une table (multi M1) : jamais de flux, la narration
+ * arrive par le socket. `waiting` : on attend d'autres joueurs ; `queued` : une
+ * narration est en cours ; `resolving` : le tour part.
+ */
+export interface TableTurnAck {
+  status: "waiting" | "queued" | "resolving";
+  reason?: string;
+  awaiting?: string[];
+  submitted?: number;
+  lock_age_ms?: number | null;
+}
+
+export const submitTableTurn = (id: string, body: unknown) =>
+  request<TableTurnAck>(`/sessions/${id}/turn`, json("POST", body));
+export const submitTableSetup = (id: string, answers: string[]) =>
+  request<TableTurnAck>(`/sessions/${id}/setup`, json("POST", { answers }));
+export const forceTableTurn = (id: string) =>
+  request<TableTurnAck>(`/sessions/${id}/turn/resolve`, json("POST", {}));
 
 export interface CharacterCard {
   id: string;

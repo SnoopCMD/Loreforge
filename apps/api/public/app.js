@@ -4858,9 +4858,29 @@ function connectTable(sessionId) {
         showActClosing(false);
         onActClosed(d.act);
       },
+      act_close_failed: () => showActClosing(false),
       act_close_suggested: () => {
         S.actCloseSuggested = true;
         updateActControls();
+      },
+      // Narration ratée (multi M1) : à une table, plus personne ne tient de
+      // flux SSE, l'échec arrive par le socket. Les actions du tour sont
+      // remises en attente côté serveur : on le dit, et la table rejoue
+      // (chacun peut renvoyer son action, l'hôte peut forcer).
+      error: (d) => {
+        const narration = endRemoteNarration();
+        if (narration && narration.el && !narration.text) narration.el.remove();
+        const box = document.createElement("div");
+        box.className = "interrupted chunk";
+        box.innerHTML = '<span class="warn">⚠ La narration a échoué</span><span class="why"></span>';
+        box.querySelector(".why").textContent =
+          (failureMessage(d) || "Le narrateur s\u2019est interrompu.") +
+          " Les actions du tour sont gardées : renvoyez la vôtre, ou l\u2019hôte relance.";
+        $("feed").appendChild(box);
+        scrollFeed(true);
+        S.streaming = false;
+        lockInput(false);
+        renderTable();
       },
     },
     {

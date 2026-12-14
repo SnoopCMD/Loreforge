@@ -11,6 +11,7 @@ import {
   installAnthropicMock,
   mockAnthropicStream,
 } from "./anthropic-mock";
+import { finDuTour } from "./table-helpers";
 
 const BASE = "http://loreforge.test";
 
@@ -156,6 +157,7 @@ async function tableOfTwo(prefix: string): Promise<{
   await (
     await post(hote, `/api/sessions/${session_id}/setup`, { answers: [] })
   ).text();
+  await finDuTour(hote, session_id);
 
   return { hote, joueur, sessionId: session_id, bibleId };
 }
@@ -233,7 +235,7 @@ describe("lot 8.2 — diffusion et présence", () => {
     premier.close();
   });
 
-  it("diffuse la narration à la table, sans la servir deux fois à son auteur", async () => {
+  it("diffuse la narration à toute la table, auteur compris, par un seul canal", async () => {
     const { hote, joueur, sessionId } = await tableOfTwo("narration");
     const socketHote = await openSocket(hote, sessionId);
     const socketJoueur = await openSocket(joueur, sessionId);
@@ -250,23 +252,25 @@ describe("lot 8.2 — diffusion et présence", () => {
     expect(((await attente.json()) as { status: string }).status).toBe("waiting");
 
     mockAnthropicStream(["La porte cède. ", "Que faites-vous ?"]);
-    const sse = await post(joueur, `/api/sessions/${sessionId}/turn`, {
+    const res = await post(joueur, `/api/sessions/${sessionId}/turn`, {
       player_input: "je couvre ses arrières",
     });
-    const texte = await sse.text();
-    expect(texte).toContain("La porte cède.");
+    // Pas de flux SSE à une table : la requête dit seulement que le tour part.
+    expect(res.status).toBe(202);
+    expect(res.headers.get("content-type")).not.toContain("text/event-stream");
+    expect(((await res.json()) as { status: string }).status).toBe("resolving");
 
-    // L'hôte, qui ne tient aucun flux SSE, reçoit tout par le socket…
-    await socketHote.waitFor("done");
-    const recu = socketHote.events
-      .filter((e) => e.event === "narration")
-      .map((e) => e.data.text as string)
-      .join("");
-    expect(recu).toBe("La porte cède. Que faites-vous ?");
-
-    // …et l'auteur de la dernière soumission, qui tient le flux SSE, ne le
-    // reçoit pas en double sur son propre socket.
-    expect(socketJoueur.events.filter((e) => e.event === "narration")).toHaveLength(0);
+    // L'hôte ET l'auteur du tour reçoivent tout, une fois, par le socket : il
+    // n'y a plus deux chemins de fin de tour qui puissent diverger.
+    for (const socket of [socketHote, socketJoueur]) {
+      await socket.waitFor("done");
+      const recu = socket.events
+        .filter((e) => e.event === "narration")
+        .map((e) => e.data.text as string)
+        .join("");
+      expect(recu).toBe("La porte cède. Que faites-vous ?");
+    }
+    await finDuTour(hote, sessionId);
 
     socketHote.close();
     socketJoueur.close();
@@ -291,14 +295,15 @@ describe("lot 8.2 — diffusion et présence", () => {
       player_input: "j'avance",
     });
     mockAnthropicStream(["La suite arrive. Que faites-vous ?"]);
-    const sse = await post(joueur, `/api/sessions/${sessionId}/turn`, {
+    const res = await post(joueur, `/api/sessions/${sessionId}/turn`, {
       player_input: "je suis",
     });
-    expect(await sse.text()).toContain("La suite arrive.");
+    expect(res.status).toBe(202);
 
     // Le socket resté valide a bien tout reçu, malgré le mort à côté.
     const done = await vivant.waitFor("done");
     expect(done.data.turn).toBe(2);
+    await finDuTour(hote, sessionId);
     vivant.close();
     secondOnglet.close();
   });
@@ -386,6 +391,7 @@ describe("lot 8.3 — l'état de jeu appartient à chaque personnage", () => {
         player_input: "je force le passage",
       })
     ).text();
+    await finDuTour(hote, sessionId);
 
     const state = (await (
       await SELF.fetch(`${BASE}/api/sessions/${sessionId}/state`, {
@@ -415,6 +421,7 @@ describe("lot 8.3 — l'état de jeu appartient à chaque personnage", () => {
         player_input: "j'écoute",
       })
     ).text();
+    await finDuTour(hote, sessionId);
 
     const state = (await (
       await SELF.fetch(`${BASE}/api/sessions/${sessionId}/state`, {
@@ -466,6 +473,7 @@ describe("lot 8.3 — l'état de jeu appartient à chaque personnage", () => {
           player_input: "je guette",
         })
       ).text();
+      await finDuTour(hote, sessionId);
     } finally {
       globalThis.fetch = realFetch;
     }
