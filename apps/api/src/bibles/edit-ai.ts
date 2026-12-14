@@ -224,6 +224,59 @@ ${EDIT_RULES}
 Renvoie un "summary" d'une phrase sur l'état de la section, et les "findings".`;
 }
 
+const TIMELINE_FORMAT = `FORMAT DE FRISE de la section Chronologie :
+- une ère (ou grande période) = un intertitre « ### Nom de l'ère », suivi d'un
+  repère entre parenthèses s'il est connu : « ### La Libération (1692 – 1750) » ;
+- un événement = un élément de liste « - **Date — Titre** — description »,
+  ou « - **Titre** — description » quand la date est inconnue (n'invente
+  jamais de date) ;
+- ères et événements dans l'ordre chronologique ; la période où se passe
+  l'histoire est nommée comme telle (« présent », « aujourd'hui ») ;
+- un texte qui décrit une ère sans être un événement reste en paragraphe sous
+  son intertitre ; les questions ouvertes restent, en lignes « ❓ … ».`;
+
+/** Section qui porte la chronologie, si elle existe. */
+export function chronologySection(sections: SectionRow[]): SectionRow | null {
+  return sections.find((s) => s.kind !== "folder" && /chronolog/i.test(s.title)) ?? null;
+}
+
+export function buildTimelinePrompt(
+  title: string,
+  sections: SectionRow[],
+  mode: "format" | "gather",
+): string {
+  const chrono = chronologySection(sections);
+  const target = chrono ? `« ${chrono.title} » [${chrono.id}]` : "(aucune : crée-la avec une modification new_section titrée « Chronologie »)";
+  const task =
+    mode === "format"
+      ? `Mets la section chronologique ${target} au format de frise ci-dessous.
+Garde TOUT ce qu'elle dit, mot pour mot autant que possible : tu réorganises
+et tu balises, tu n'élagues pas et tu n'ajoutes rien qui ne soit dans la
+bible. Remplace les passages existants (op "replace") bloc par bloc ; un
+passage déjà au format ne bouge pas. Ne modifie aucune autre section.`
+      : `Cherche dans les AUTRES sections de la bible les événements situés dans
+le temps (une date, une époque, « il y a deux siècles », « pendant la guerre »…)
+qui manquent à la section chronologique ${target}. Ajoute chacun au bon
+endroit de la chronologie (op "insert_after" après l'événement qui le précède,
+ou dans l'ère qui le contient), au format de frise, en une phrase ou deux qui
+résument sans recopier. Ne modifie aucune autre section, et n'ajoute rien que
+la chronologie dit déjà. Un "finding" par événement ajouté, titré par
+l'événement.`;
+  return `Tu tiens la bible de l'univers « ${title} ».
+
+${task}
+
+${TIMELINE_FORMAT}
+
+LA BIBLE (identifiant de section entre crochets) :
+${describeBible(sections, chrono?.content_md ?? "chronologie", chrono ? [chrono.id] : [])}
+
+${EDIT_RULES}
+
+Renvoie un "summary" d'une phrase et des "findings" de genre "forme" (mise
+au format) ou "integration" (événement ajouté).`;
+}
+
 /** Valide la sortie du modèle (identifiants de section connus, modifications propres). */
 export function parseEditPlan(payload: unknown, sections: SectionRow[]): EditPlan | null {
   if (typeof payload !== "object" || payload === null) return null;

@@ -16,8 +16,11 @@ import { ensureSections } from "./classify";
 import { listSections, regenerateCanon, toPublicSection, type SectionRow } from "./sections";
 import { reindexBible } from "../rag/store";
 import { applyEdits, cleanEdits, type Edit, type EditPreview } from "./edits";
+import { parseTimeline } from "./timeline";
 import {
   buildAnalyzePrompt,
+  buildTimelinePrompt,
+  chronologySection,
   buildIntegratePrompt,
   buildWritingPrompt,
   MAX_EDIT_PLANS_PER_DAY,
@@ -141,6 +144,28 @@ bibleEdits.post("/:id/writing/:wid/plan", async (c) => {
     .map((m) => `${m.role === "user" ? "AUTEUR" : "PARTENAIRE"} : ${m.content}`)
     .join("\n\n");
   return plan(c, (sections) => buildWritingPrompt(bible.title, sections, transcript));
+});
+
+// GET /:id/timeline — la frise, lue dans la section chronologique.
+bibleEdits.get("/:id/timeline", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  await ensureSections(c.env.DB, bible, { useAi: false });
+  const chrono = chronologySection(await listSections(c.env.DB, bible.id));
+  if (!chrono) return c.json({ section: null, timeline: null });
+  return c.json({ section: toPublicSection(chrono), timeline: parseTimeline(chrono.content_md) });
+});
+
+// POST /:id/timeline/plan { mode: "format" | "gather" } → plan à relire.
+bibleEdits.post("/:id/timeline/plan", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { mode?: unknown } | null;
+  const mode = body?.mode === "gather" ? "gather" : body?.mode === "format" ? "format" : null;
+  if (!mode) return c.json({ error: "invalid_mode" }, 400);
+  const bible = await owned(c);
+  return plan(c, (sections) => {
+    if (mode === "format" && !chronologySection(sections)) return null;
+    return buildTimelinePrompt(bible?.title ?? "", sections, mode);
+  });
 });
 
 bibleEdits.post("/:id/edits/apply", async (c) => {

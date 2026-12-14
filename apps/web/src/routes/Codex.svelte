@@ -29,6 +29,7 @@
   import Reorganize from "../lib/codex/Reorganize.svelte";
   import MergeModal from "../lib/codex/MergeModal.svelte";
   import Bible from "../lib/codex/Bible.svelte";
+  import TimelineView from "../lib/codex/Timeline.svelte";
   import { findDupes } from "../lib/codex/dupes";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
@@ -85,10 +86,11 @@
   void load();
 
   // ── Volet : les fiches, la carte du monde ou la galerie d'images (R5) ──
-  type View = "overview" | "bible" | "cards" | "plots" | "map" | "gallery" | "inbox";
+  type View = "overview" | "bible" | "timeline" | "cards" | "plots" | "map" | "gallery" | "inbox";
   const VIEW_PATH: Record<View, string> = {
     overview: "",
     bible: "/codex/bible",
+    timeline: "/codex/frise",
     cards: "/codex/fiches",
     plots: "/codex/trames",
     map: "/codex/carte",
@@ -108,6 +110,8 @@
               ? "plots"
               : location.hash.endsWith("/bible")
                 ? "bible"
+                : location.hash.endsWith("/frise")
+                  ? "timeline"
                 : "overview",
   );
   function setView(v: View) {
@@ -367,6 +371,9 @@
       <button role="tab" aria-selected={view === "cards"} class:on={view === "cards"} onclick={() => setView("cards")}>
         <Icon name="library" size={16} /> Fiches
       </button>
+      <button role="tab" aria-selected={view === "timeline"} class:on={view === "timeline"} onclick={() => setView("timeline")}>
+        <Icon name="flag" size={16} /> Frise
+      </button>
       <button role="tab" aria-selected={view === "plots"} class:on={view === "plots"} onclick={() => setView("plots")}>
         <Icon name="quest" size={16} /> Trames
       </button>
@@ -407,6 +414,8 @@
         focus={xrefFocus}
         onchanged={() => getReorgStatus(id).then((r) => (reorg = r), () => {})}
       />
+    {:else if view === "timeline"}
+      <TimelineView bibleId={id} {entries} onselect={(eid) => (selectedId = eid)} />
     {:else if view === "plots"}
       <Plots
         bibleId={id}

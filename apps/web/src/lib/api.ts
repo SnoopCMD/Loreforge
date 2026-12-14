@@ -414,6 +414,39 @@ export const applyBibleEdits = (bibleId: string, edits: BibleEdit[], proposalId?
     json("POST", { edits, proposal_id: proposalId }),
   );
 
+// ── Frise chronologique (R5) : lecture de la section Chronologie ──
+export interface TimelineEvent {
+  date: string | null;
+  title: string;
+  body: string;
+  marker: string;
+  start: number;
+  end: number;
+  now: boolean;
+}
+export interface TimelineEra {
+  heading: string;
+  title: string;
+  date: string | null;
+  level: number;
+  intro: string;
+  events: TimelineEvent[];
+  start: number;
+  end: number;
+  now: boolean;
+}
+export interface Timeline {
+  intro: string;
+  events: TimelineEvent[];
+  eras: TimelineEra[];
+  questions: string[];
+  structured: boolean;
+}
+export const getTimeline = (bibleId: string) =>
+  request<{ section: BibleSectionFull | null; timeline: Timeline | null }>(`/bibles/${bibleId}/timeline`);
+export const planTimeline = (bibleId: string, mode: "format" | "gather") =>
+  request<EditPlan>(`/bibles/${bibleId}/timeline/plan`, json("POST", { mode }));
+
 export const listSections = async (bibleId: string) =>
   (await request<{ sections: BibleSection[] }>(`/bibles/${bibleId}/sections`)).sections;
 
