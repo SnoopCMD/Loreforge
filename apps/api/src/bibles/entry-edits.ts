@@ -147,8 +147,13 @@ export function checkEntryEdits(rows: EntryRow[], edits: EntryEdit[]): CheckedEn
   const names = new Set(rows.flatMap((r) => [r.name, ...cleanAliases(parse<unknown>(r.aliases_json, []), r.name)].map(fold)));
   const out: CheckedEntryEdit[] = [];
   const seenNew = new Set<string>();
+  const byName = new Map<string, EntryRow>();
+  for (const r of rows) for (const n of [r.name, ...cleanAliases(parse<unknown>(r.aliases_json, []), r.name)]) byName.set(fold(n), r);
   for (const e of edits) {
-    const row = e.entry_id ? byId.get(e.entry_id) : undefined;
+    // Le modèle désigne parfois une fiche par son nom (sans identifiant, ou
+    // avec un identifiant inventé) : on la rattache plutôt que de l'écarter.
+    const named = e.name ? byName.get(fold(e.name)) : undefined;
+    const row = (e.entry_id ? byId.get(e.entry_id) : undefined) ?? (named && (!e.kind || e.kind === named.kind) ? named : undefined);
     if (e.entry_id && !row) continue;
     let kind: CodexKind;
     if (row) kind = row.kind;
@@ -174,6 +179,7 @@ export function checkEntryEdits(rows: EntryRow[], edits: EntryEdit[]): CheckedEn
     if (row && !changes.length && !summary && !aliases.length) continue;
     out.push({
       ...e,
+      entry_id: row?.id ?? "",
       kind,
       name: row?.name ?? e.name,
       entry_name: row?.name ?? e.name,

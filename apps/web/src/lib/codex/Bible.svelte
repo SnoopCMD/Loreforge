@@ -413,6 +413,7 @@
               {bibleId}
               plan={analysis.plan}
               applyLabel="Corriger"
+              sectionId={analysis.sid}
               oncancel={() => (analysis = null)}
               ondone={(_s, n) => analysisDone(n)}
             />

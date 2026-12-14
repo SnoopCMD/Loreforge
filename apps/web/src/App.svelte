@@ -1,4 +1,5 @@
 <script lang="ts">
+  import UpdateNotice from "./lib/UpdateNotice.svelte";
   import { route, go } from "./lib/router.svelte";
   import { auth, refreshUser } from "./lib/session.svelte";
   import AppShell from "./lib/shell/AppShell.svelte";
@@ -34,6 +35,8 @@
     if (auth.user && route.path === "/connexion") go("/");
   });
 </script>
+
+<UpdateNotice />
 
 {#if auth.user === undefined}
   <div class="splash" aria-busy="true" aria-label="Chargement"><Logo size={40} /></div>

@@ -22,6 +22,7 @@ import { listEntries, toPublicEntry, type EntryRow } from "../codex/db";
 import { checkEntryEdits, cleanEntryEdits, entryEditStatements, type CheckedEntryEdit } from "./entry-edits";
 import {
   buildAnalyzePrompt,
+  buildFixPrompt,
   buildTimelinePrompt,
   chronologySection,
   buildIntegratePrompt,
@@ -131,6 +132,23 @@ bibleEdits.post("/:id/edits/analyze", async (c) => {
     const target = sections.find((s) => s.id === sid && s.kind !== "folder");
     if (!target) return null;
     return buildAnalyzePrompt(bible?.title ?? "", sections, target, entries);
+  });
+});
+
+// POST /:id/edits/fix { section_id?, kind, title, explanation, instruction? }
+// → plan qui corrige un constat resté sans modification.
+bibleEdits.post("/:id/edits/fix", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const finding = { kind: str(body?.kind, 30) || "forme", title: str(body?.title, 200), explanation: str(body?.explanation, 2000) };
+  if (!finding.title) return c.json({ error: "invalid_finding" }, 400);
+  const instruction = str(body?.instruction, 2000);
+  const sid = str(body?.section_id, 100);
+  const bible = await owned(c);
+  return plan(c, (sections, entries) => {
+    const target = sid ? sections.find((s) => s.id === sid && s.kind !== "folder") : null;
+    if (sid && !target) return null;
+    return buildFixPrompt(bible?.title ?? "", sections, target ?? null, finding, instruction, entries);
   });
 });
 

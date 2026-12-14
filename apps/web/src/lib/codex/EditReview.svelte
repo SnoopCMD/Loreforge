@@ -4,6 +4,7 @@
     ApiError,
     applyBibleEdits,
     CODEX_CHANGED,
+    fixFinding,
     type BibleEdit,
     type BibleSectionFull,
     type EditPlan,
@@ -37,6 +38,7 @@
     proposalId,
     applyLabel = "Appliquer",
     emptyAction,
+    sectionId,
     ondone,
     oncancel,
   }: {
@@ -47,6 +49,8 @@
     applyLabel?: string;
     /** Bouton offert quand le plan n'a rien à changer (ex. « Classer sans modifier »). */
     emptyAction?: string;
+    /** Section relue (analyse) : contexte des corrections demandées. */
+    sectionId?: string;
     ondone: (sections: BibleSectionFull[], applied: number) => void;
     oncancel: () => void;
   } = $props();
@@ -76,8 +80,37 @@
       ...f,
       edits: f.edits.map((e) => ({ ...e, on: true, editing: false })),
       cards: (f.entry_updates ?? []).map((u) => ({ ...u, on: true, editing: false })),
+      asking: false,
+      instruction: "",
+      fixing: false,
+      fixNote: "",
     })),
   );
+
+  type Item = (typeof items)[number];
+  // Constat sans correction (ou correction à refaire) : on la demande, avec
+  // la décision de l'auteur s'il en a une. Elle remplace celle du constat.
+  async function askFix(f: Item) {
+    f.fixing = true;
+    f.fixNote = "";
+    try {
+      const r = await fixFinding(bibleId, { kind: f.kind, title: f.title, explanation: f.explanation }, f.instruction.trim(), sectionId);
+      const edits = r.findings.flatMap((x) => x.edits);
+      const cards = r.findings.flatMap((x) => x.entry_updates ?? []);
+      if (!edits.length && !cards.length) {
+        f.fixNote = r.summary || "Aucune correction n'a pu être proposée : précisez votre décision.";
+        return;
+      }
+      f.edits = edits.map((e) => ({ ...e, on: true, editing: false }));
+      f.cards = cards.map((u) => ({ ...u, on: true, editing: false }));
+      f.fixNote = r.dropped ? `${r.dropped} modification(s) écartée(s) : passage introuvable.` : "";
+      f.asking = false;
+    } catch (err) {
+      f.fixNote = err instanceof ApiError ? err.message : "La correction n'a pas pu être proposée.";
+    } finally {
+      f.fixing = false;
+    }
+  }
   let busy = $state(false);
   let error = $state<string | null>(null);
 
@@ -139,7 +172,7 @@
       </header>
       {#if f.explanation}<p class="explain">{f.explanation}</p>{/if}
       {#if !f.edits.length && !f.cards.length && f.kind !== "integration"}
-        <p class="hint">À trancher par vous : aucune correction proposée.</p>
+        <p class="hint">Aucune correction proposée pour l'instant.</p>
       {/if}
       {#each f.edits as e, ei (ei)}
         {@const block = e.op === "insert_after" || e.op === "append"}
@@ -200,6 +233,28 @@
           </button>
         </div>
       {/each}
+      {#if f.asking}
+        <div class="ask">
+          <textarea
+            rows="3"
+            bind:value={f.instruction}
+            placeholder="Votre décision, si besoin (ex. « garder la version du Défunt, fusionner dans le bloc Gardien mort »). Laissez vide pour laisser l'IA choisir."
+            aria-label="Votre décision"
+          ></textarea>
+          <div class="ask-actions">
+            <button type="button" class="link" onclick={() => (f.asking = false)} disabled={f.fixing}>Annuler</button>
+            <Button size="sm" onclick={() => askFix(f)} disabled={f.fixing}>
+              <Icon name="wand" size={14} />
+              {f.fixing ? "Rédaction…" : "Proposer"}
+            </Button>
+          </div>
+        </div>
+      {:else if f.kind !== "integration"}
+        <button type="button" class="link" onclick={() => (f.asking = true)}>
+          {f.edits.length || f.cards.length ? "Demander une autre correction" : "Proposer une correction"}
+        </button>
+      {/if}
+      {#if f.fixNote}<p class="note">{f.fixNote}</p>{/if}
     </article>
   {/each}
 
@@ -279,6 +334,28 @@
   }
   .edit.off .diff {
     opacity: 0.45;
+  }
+  .ask {
+    display: flex;
+    flex-direction: column;
+    gap: var(--lf-space-2);
+  }
+  .ask textarea {
+    width: 100%;
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    padding: var(--lf-space-2);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface);
+    color: inherit;
+    resize: vertical;
+  }
+  .ask-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--lf-space-3);
   }
   .fields {
     display: grid;

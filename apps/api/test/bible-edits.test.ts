@@ -234,3 +234,48 @@ describe("fiches suivant la bible", () => {
     expect(only.status).toBe(200);
   });
 });
+
+describe("POST /edits/fix", () => {
+  it("corrige un constat resté sans modification, avec la décision de l'auteur ; fiche désignée par son nom", async () => {
+    const cookie = await login("edits-fix@example.com");
+    const bibleId = ((await (
+      await api(cookie, "/bibles", "POST", { markdown: `# W\n\n## Personnages\n\n${TEXT}` })
+    ).json()) as { id: string }).id;
+    await api(cookie, `/bibles/${bibleId}/codex`, "POST", { kind: "character", name: "Auk", summary: "Vampire.", fields: { role: "Chasseuse" } });
+    const perso = ((await (await api(cookie, `/bibles/${bibleId}/sections`)).json()) as { sections: Array<{ id: string; title: string }> }).sections.find(
+      (s) => s.title === "Personnages",
+    )!;
+
+    expect((await api(cookie, `/bibles/${bibleId}/edits/fix`, "POST", { title: "" })).status).toBe(400);
+
+    mockAnthropicText(
+      JSON.stringify({
+        summary: "Fusionné.",
+        findings: [
+          {
+            kind: "doublon",
+            title: "Auk",
+            explanation: "",
+            edits: [{ section_id: perso.id, op: "replace", find: "Elle chasse seule.", text: "Elle chasse en meute.", reason: "Décision de l'auteur.", new_title: "" }],
+            // Identifiant inventé, mais nom exact : rattachée à la fiche d'Auk.
+            entry_updates: [{ entry_id: "auk-1", kind: "character", name: "Auk", summary: "", fields: [{ key: "role", value: "Cheffe de meute" }], aliases_add: [], reason: "" }],
+          },
+        ],
+      }),
+    );
+    const res = await api(cookie, `/bibles/${bibleId}/edits/fix`, "POST", {
+      section_id: perso.id,
+      kind: "doublon",
+      title: "Auk chasse seule et en meute",
+      explanation: "Deux versions.",
+      instruction: "Garder la meute.",
+    });
+    expect(res.status).toBe(200);
+    const prompt = lastAnthropicPrompt();
+    expect(prompt).toContain("CONSTAT (doublon) : Auk chasse seule et en meute");
+    expect(prompt).toContain("Garder la meute.");
+    const plan = (await res.json()) as { findings: Array<{ edits: unknown[]; entry_updates: Array<{ entry_name: string; is_new: boolean }> }> };
+    expect(plan.findings[0].edits).toHaveLength(1);
+    expect(plan.findings[0].entry_updates.map((u) => [u.entry_name, u.is_new])).toEqual([["Auk", false]]);
+  });
+});

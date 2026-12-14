@@ -254,7 +254,13 @@ Cherche dans la section relue :
   intertitres de niveau incohérent, liste cassée).
 - "fiche" : une fiche du codex qui ne dit plus ce que dit la section (champ
   périmé, contredit, vide alors que la section le renseigne, résumé en
-  retard). Corrige la fiche avec "entry_updates", sans toucher la bible.
+  retard). Corrige la fiche avec "entry_updates" (son identifiant entre
+  crochets dans "entry_id"), sans toucher la bible : un constat "fiche" sans
+  "entry_updates" est inutile.
+
+Propose toujours la correction quand la bible permet de la faire (doublon à
+fusionner, titres à remettre à niveau, renvoi à réparer, fiche à compléter) ;
+ne laisse sans modification que ce que seul l'auteur peut trancher.
 
 N'invente rien : chaque constat doit pouvoir se vérifier dans le texte. Ne
 signale pas les choix de style de l'auteur. Classe les constats du plus utile
@@ -323,6 +329,47 @@ ${ENTRY_RULES}
 
 Renvoie un "summary" d'une phrase et des "findings" de genre "forme" (mise
 au format) ou "integration" (événement ajouté).`;
+}
+
+/**
+ * Correction d'un constat resté sans modification (structure à refondre,
+ * contradiction tranchée par l'auteur, fiche à reprendre…) : on repart du
+ * constat et, s'il y en a une, de la décision de l'auteur.
+ */
+export function buildFixPrompt(
+  title: string,
+  sections: SectionRow[],
+  target: SectionRow | null,
+  finding: { kind: string; title: string; explanation: string },
+  instruction: string,
+  entries: EntryRow[] = [],
+): string {
+  const focus = `${finding.title}\n${finding.explanation}\n${instruction}\n${target?.content_md ?? ""}`;
+  return `Tu tiens la bible de l'univers « ${title} ». En relisant${target ? ` la section « ${target.title} » [${target.id}]` : ""},
+un relecteur a fait ce constat, sans proposer de correction :
+
+CONSTAT (${finding.kind}) : ${finding.title}
+${finding.explanation}
+${instruction ? `\nDÉCISION DE L'AUTEUR — elle fait foi, applique-la :\n${instruction}\n` : ""}
+Propose les modifications qui règlent ce constat : réécris, fusionne, déplace
+ou supprime les passages concernés dans la bible, et mets à jour les fiches
+du codex concernées ("entry_updates"). Une fusion garde toute l'information
+des deux versions, en un seul endroit ; ce qui est supprimé ailleurs ne doit
+rien perdre. Si le constat oppose deux versions et que l'auteur n'a pas
+tranché, retiens la plus récente ou la plus détaillée, et dis-le dans
+"reason".
+
+LA BIBLE (identifiant de section entre crochets) :
+${describeBible(sections, focus, target ? [target.id] : [])}
+
+${describeEntries(entries, focus)}
+
+${EDIT_RULES}
+
+${ENTRY_RULES}
+
+Renvoie un "summary" d'une phrase et UN seul "finding" (même genre, même
+titre) qui porte toutes les modifications.`;
 }
 
 /** Valide la sortie du modèle (identifiants de section connus, modifications propres). */

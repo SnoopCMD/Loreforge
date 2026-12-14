@@ -104,6 +104,7 @@ const MESSAGES: Record<string, string> = {
   edits_quota: "Quarante relectures par jour au plus : réessayez demain.",
   edits_failed: "La relecture a échoué. Réessayez.",
   edits_stale: "Un passage visé n'est plus dans le texte (la section a changé, ou une modification décochée le préparait) : relancez la relecture.",
+  invalid_finding: "Ce constat ne peut pas être corrigé.",
   invalid_edits: "Aucune modification à appliquer.",
   reorg_quota: "Cinq réorganisations par jour au plus : réessayez demain.",
   reorg_failed: "Le plan n'a pas pu être préparé. Réessayez dans un instant.",
@@ -423,6 +424,17 @@ export const planWriting = (bibleId: string, id: string) =>
   request<EditPlan>(`/bibles/${bibleId}/writing/${id}/plan`, json("POST", {}));
 export const analyzeSection = (bibleId: string, sectionId: string) =>
   request<EditPlan>(`/bibles/${bibleId}/edits/analyze`, json("POST", { section_id: sectionId }));
+/** Correction d'un constat resté sans modification, avec la décision éventuelle de l'auteur. */
+export const fixFinding = (
+  bibleId: string,
+  finding: { kind: string; title: string; explanation: string },
+  instruction: string,
+  sectionId?: string,
+) =>
+  request<EditPlan>(
+    `/bibles/${bibleId}/edits/fix`,
+    json("POST", { ...finding, instruction, section_id: sectionId }),
+  );
 export const applyBibleEdits = (bibleId: string, edits: BibleEdit[], proposalId?: string, entryEdits: EntryUpdate[] = []) =>
   request<{ ok: true; sections: BibleSectionFull[]; entries: CodexEntry[] }>(
     `/bibles/${bibleId}/edits/apply`,
