@@ -108,8 +108,13 @@ export async function suggestTrames(
   const client = new Anthropic({ apiKey });
   const response = await client.messages.create({
     model: TRAME_MODEL,
-    max_tokens: 1000,
-    output_config: { format: { type: "json_schema", schema: TRAMES_OUTPUT_SCHEMA } },
+    // Le modèle réfléchit avant de répondre : avec 1 000 tokens, la réflexion
+    // prenait tout et la réponse arrivait vide (stop=max_tokens, len=0).
+    max_tokens: 4000,
+    output_config: {
+      effort: "low",
+      format: { type: "json_schema", schema: TRAMES_OUTPUT_SCHEMA },
+    },
     messages: [{ role: "user", content: buildTramePrompt(input) }],
   });
   if (response.stop_reason === "refusal") throw new Error("trame_refused");
