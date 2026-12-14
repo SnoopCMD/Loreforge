@@ -125,6 +125,11 @@ const MESSAGES: Record<string, string> = {
   overview_quota: "Limite atteinte : 10 vues d'ensemble par jour.",
   overview_failed: "La vue d'ensemble n'a pas pu être rédigée. Réessayez.",
   empty_universe: "L'univers est encore vide : ajoutez du texte ou des fiches d'abord.",
+  character_ai_not_configured: "La création assistée n'est pas disponible pour le moment.",
+  quiz_failed: "Le questionnaire n'a pas pu être composé. Réessayez.",
+  quick_character_failed: "Le personnage n'a pas pu être écrit. Réessayez.",
+  suggest_failed: "Pas de proposition pour ce champ, réessayez.",
+  validate_failed: "La relecture de la fiche a échoué.",
   empty_bible: "La bible est vide : écrivez ou importez du texte d'abord.",
   ai_key_invalid: "Clé IA invalide : le serveur doit recevoir une nouvelle clé Anthropic.",
   extraction_failed: "L'extraction a échoué. Réessayez dans un instant.",
@@ -902,6 +907,61 @@ export interface CharacterStory {
 }
 export const getCharacterStory = (id: string) => request<CharacterStory>(`/characters/${id}/story`);
 export const deleteSession = (id: string) => request<{ ok: true }>(`/sessions/${id}`, { method: "DELETE" });
+
+// ── Création de personnage (questionnaire éclair, forge complète) ──
+
+export interface QuizQuestion {
+  question: string;
+  choices: Array<{ label: string; description: string }>;
+}
+export const embodyQuiz = async (bibleId: string): Promise<QuizQuestion[]> => {
+  const r = await request<{ questions: Array<{ question: string; choices: Array<string | { label?: string; description?: string }> }> }>(
+    "/characters/embody-quiz",
+    json("POST", { bible_id: bibleId }),
+  );
+  return r.questions.map((q) => ({
+    question: q.question,
+    choices: (q.choices ?? [])
+      .map((c) => (typeof c === "string" ? { label: c, description: "" } : { label: c.label ?? "", description: c.description ?? "" }))
+      .filter((c) => c.label),
+  }));
+};
+export const embodyAnswers = (bibleId: string, answers: Array<{ question: string; answer: string }>) =>
+  request<CharacterCard>("/characters/embody-quiz/answers", json("POST", { bible_id: bibleId, answers }));
+
+export interface SheetField {
+  key: string;
+  label: string;
+  type: "text" | "select";
+  required: boolean;
+  options: string[];
+  suggestions: string[];
+  hint: string | null;
+  show_if?: Array<{ field: string; values: string[] }>;
+  hide_if?: Array<{ field: string; values: string[] }>;
+}
+/** Fiche générique, quand la bible n'a pas encore de fiche dérivée. */
+export const GENERIC_FIELDS: SheetField[] = [
+  { key: "name", label: "Nom", type: "text", required: true, options: [], suggestions: [], hint: null },
+  { key: "concept", label: "Concept en une phrase", type: "text", required: true, options: [], suggestions: [], hint: null },
+  { key: "temperament", label: "Tempérament", type: "text", required: false, options: [], suggestions: [], hint: null },
+  { key: "ability", label: "Capacité principale", type: "text", required: false, options: [], suggestions: [], hint: null },
+  { key: "weakness", label: "Faiblesse ou coût", type: "text", required: false, options: [], suggestions: [], hint: null },
+  { key: "hook", label: "Accroche narrative", type: "text", required: false, options: [], suggestions: [], hint: "Ce que le personnage veut, fuit ou cache." },
+];
+export const getSheetSchema = (bibleId: string) =>
+  request<{ status: "ready"; version: number; schema: { fields: SheetField[] } } | { status: "none" }>(`/bibles/${bibleId}/sheet-schema`);
+export const suggestSheetField = (bibleId: string, fieldKey: string, sheet: Record<string, string>) =>
+  request<{ value: string }>("/characters/suggest", json("POST", { bible_id: bibleId, field_key: fieldKey, sheet }));
+export interface SheetIssue {
+  field: string;
+  severity: "blocking" | "info";
+  message: string;
+}
+export const validateSheet = (bibleId: string, sheet: Record<string, string>) =>
+  request<{ issues: SheetIssue[] }>("/characters/validate", json("POST", { bible_id: bibleId, sheet }));
+export const createCharacter = (bibleId: string, name: string, sheet: Record<string, string>) =>
+  request<CharacterCard>("/characters", json("POST", { bible_id: bibleId, name, sheet_json: sheet }));
 
 export const listCharacters = async (bibleId: string) =>
   (await request<{ characters: CharacterCard[] }>(`/characters?bible_id=${encodeURIComponent(bibleId)}`)).characters;

@@ -10,14 +10,15 @@
     type CharacterCard,
     type SessionFormat,
   } from "../lib/api";
-  import { go, legacy } from "../lib/router.svelte";
+  import { go } from "../lib/router.svelte";
+  import Creator from "../lib/play/Creator.svelte";
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
   import Icon from "../lib/ui/Icon.svelte";
 
   // Lancer une partie solo dans un univers : un personnage (ou aucun), un
-  // format, et c'est parti. La création de personnage reste dans l'interface
-  // actuelle pour l'instant.
+  // format, et c'est parti. Un nouveau personnage se crée ici même
+  // (questionnaire éclair ou forge complète) et se retrouve choisi.
   let { id, opening = null }: { id: string; opening?: string | null } = $props();
 
   // « Jouer ici » (R5) : le lieu où la partie s'ouvre, ou la trame qu'elle suit.
@@ -43,6 +44,13 @@
   let format = $state<SessionFormat>("oneshot");
   let launching = $state(false);
   let message = $state<string | null>(null);
+  let creating = $state<"quiz" | "forge" | null>(null);
+
+  function created(c: CharacterCard) {
+    characters = [{ ...c, mine: true }, ...(characters ?? [])];
+    picked = c.id;
+    creating = null;
+  }
 
   async function load() {
     try {
@@ -132,11 +140,21 @@
         </span>
       </button>
     </div>
-    <p class="create">
-      Un nouveau personnage ?
-      <a href={legacy(`/bible/${id}/quiz`)}>Questionnaire éclair</a> ou
-      <a href={legacy(`/bible/${id}/forge`)}>forge complète</a> (interface actuelle).
-    </p>
+    {#if creating}
+      {#key creating}
+        <Creator bibleId={id} mode={creating} oncreated={created} oncancel={() => (creating = null)} />
+      {/key}
+    {:else}
+      <div class="create">
+        <span>Un nouveau personnage ?</span>
+        <Button variant="secondary" size="sm" onclick={() => (creating = "quiz")}>
+          <Icon name="sparkle" size={14} /> Questionnaire éclair
+        </Button>
+        <Button variant="secondary" size="sm" onclick={() => (creating = "forge")}>
+          <Icon name="feather" size={14} /> Forge complète
+        </Button>
+      </div>
+    {/if}
 
     <h2>Format</h2>
     <div class="formats">
@@ -319,11 +337,12 @@
     text-transform: uppercase;
   }
   .create {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lf-space-2);
     color: var(--lf-text-dim);
     font-size: var(--lf-text-sm);
-  }
-  .create a {
-    color: var(--lf-accent);
   }
   .formats {
     display: grid;

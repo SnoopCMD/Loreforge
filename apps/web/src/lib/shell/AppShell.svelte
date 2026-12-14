@@ -38,7 +38,10 @@
         <li>
           <a
             class="nav"
-            class:active={item.path !== undefined && (route.path === item.path || (item.path === "/bibliotheque" && route.path.startsWith("/univers/")))}
+            class:active={item.path !== undefined &&
+              (route.path === item.path ||
+                (item.path === "/bibliotheque" && route.path.startsWith("/univers/") && !/\/jouer(\/|$)/.test(route.path)) ||
+                (item.path === "/parties" && /^\/univers\/[^/]+\/jouer(\/|$)/.test(route.path)))}
             href={item.path !== undefined ? `#${item.path}` : item.href}
             aria-current={item.path === route.path ? "page" : undefined}
           >
