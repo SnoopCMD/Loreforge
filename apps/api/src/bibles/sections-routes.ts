@@ -171,14 +171,16 @@ bibleSections.post("/:id/sections", async (c) => {
   return c.json(toPublicSection(row!), 201);
 });
 
-// PUT /:id/sections/:sid — { title?, content_md?, parent_id? } (autosave,
-// updates partiels ; parent_id déplace la section/le dossier dans l'arbre,
-// null = retour à la racine).
+// PUT /:id/sections/:sid — { title?, content_md?, parent_id?, base_updated_at? }
+// (autosave, updates partiels ; parent_id déplace la section/le dossier dans
+// l'arbre, null = retour à la racine). base_updated_at, si fourni, est la
+// version que l'éditeur avait sous les yeux : si la section a changé depuis
+// (dossier, autre onglet), 409 plutôt qu'écraser.
 bibleSections.put("/:id/sections/:sid", async (c) => {
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);
 
-  let body: { title?: unknown; content_md?: unknown; parent_id?: unknown };
+  let body: { title?: unknown; content_md?: unknown; parent_id?: unknown; base_updated_at?: unknown };
   try {
     body = await c.req.json();
   } catch {
@@ -189,6 +191,9 @@ bibleSections.put("/:id/sections/:sid", async (c) => {
   const rows = await listSections(c.env.DB, bible.id);
   const target = rows.find((r) => r.id === sid);
   if (!target) return c.json({ error: "section_not_found" }, 404);
+  if (typeof body.base_updated_at === "number" && body.base_updated_at !== target.updated_at) {
+    return c.json({ error: "section_conflict", section: toPublicSection(target) }, 409);
+  }
 
   const sets: string[] = [];
   const values: unknown[] = [];

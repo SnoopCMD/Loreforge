@@ -27,6 +27,9 @@
   import Dossier from "../lib/codex/Dossier.svelte";
   import Plots from "../lib/codex/Plots.svelte";
   import Reorganize from "../lib/codex/Reorganize.svelte";
+  import MergeModal from "../lib/codex/MergeModal.svelte";
+  import Bible from "../lib/codex/Bible.svelte";
+  import { findDupes } from "../lib/codex/dupes";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -81,9 +84,10 @@
   void load();
 
   // ── Volet : les fiches, la carte du monde ou la galerie d'images (R5) ──
-  type View = "overview" | "cards" | "plots" | "map" | "gallery" | "inbox";
+  type View = "overview" | "bible" | "cards" | "plots" | "map" | "gallery" | "inbox";
   const VIEW_PATH: Record<View, string> = {
     overview: "",
+    bible: "/codex/bible",
     cards: "/codex/fiches",
     plots: "/codex/trames",
     map: "/codex/carte",
@@ -101,7 +105,9 @@
             ? "cards"
             : location.hash.endsWith("/trames")
               ? "plots"
-              : "overview",
+              : location.hash.endsWith("/bible")
+                ? "bible"
+                : "overview",
   );
   function setView(v: View) {
     view = v;
@@ -137,6 +143,26 @@
 
   // ── Sélection ──
   let selectedId = $state<string | null>(null);
+
+  // ── Sélection multiple et fusion ──
+  let picked = $state<string[]>([]);
+  let merging = $state<CodexEntry[] | null>(null);
+  const dupes = $derived(findDupes(entries));
+  function togglePick(eid: string) {
+    picked = picked.includes(eid) ? picked.filter((p) => p !== eid) : [...picked, eid];
+  }
+  function onMerged(entry: CodexEntry, removed: string[]) {
+    merging = null;
+    picked = [];
+    // Liens réécrits côté serveur : on relit le codex plutôt que de les recalculer.
+    void load().then(() => (selectedId = entry.id));
+    if (codex) codex.entries = codex.entries.filter((e) => !removed.includes(e.id)).map((e) => (e.id === entry.id ? entry : e));
+  }
+  async function reviewPicked(accept: boolean) {
+    const ids = picked.filter((p) => drafts.some((d) => d.id === p));
+    if (ids.length) await review(accept ? ids : [], accept ? [] : ids);
+    picked = [];
+  }
   const selected = $derived(entries.find((e) => e.id === selectedId) ?? null);
 
   function replaceEntry(entry: CodexEntry) {
@@ -320,6 +346,9 @@
       <button role="tab" aria-selected={view === "overview"} class:on={view === "overview"} onclick={() => setView("overview")}>
         <Icon name="feather" size={16} /> Vue d'ensemble
       </button>
+      <button role="tab" aria-selected={view === "bible"} class:on={view === "bible"} onclick={() => setView("bible")}>
+        <Icon name="edit" size={16} /> Bible
+      </button>
       <button role="tab" aria-selected={view === "cards"} class:on={view === "cards"} onclick={() => setView("cards")}>
         <Icon name="library" size={16} /> Fiches
       </button>
@@ -355,6 +384,13 @@
           onwrite={(o) => (writingOpen = o ?? {})}
         />
       {/key}
+    {:else if view === "bible"}
+      <Bible
+        bibleId={id}
+        {entries}
+        onselect={(eid) => (selectedId = eid)}
+        onchanged={() => getReorgStatus(id).then((r) => (reorg = r), () => {})}
+      />
     {:else if view === "plots"}
       <Plots
         bibleId={id}
@@ -438,6 +474,17 @@
       <Button type="submit" variant="secondary" disabled={!newName.trim()}><Icon name="plus" size={17} /> Créer</Button>
     </form>
 
+    {#if dupes.length}
+      <div class="dupes" in:fade>
+        <span class="dupes-title"><Icon name="link" size={15} /> Doublons possibles</span>
+        {#each dupes as group (group.map((g) => g.id).join())}
+          <button class="dupe" onclick={() => (merging = group)} title="Fusionner ces fiches">
+            {group.map((g) => g.name).join(" · ")}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
     {#if entries.length && visible.length === 0}
       <p class="none">Aucune fiche ne correspond.</p>
     {/if}
@@ -449,12 +496,21 @@
           class="card"
           class:draft={entry.status === "draft"}
           class:selected={entry.id === selectedId}
+          class:picked={picked.includes(entry.id)}
           style="--tint: {look.tint}"
           animate:flip={{ duration: 320 }}
           in:fly={{ y: 12, duration: 360, delay: Math.min(i, 12) * 30 }}
           out:fade={{ duration: 150 }}
         >
-          <button class="open" onclick={() => (selectedId = entry.id)} aria-label="Ouvrir {entry.name}"></button>
+          <button
+            class="open"
+            onclick={(ev) => (ev.shiftKey || ev.ctrlKey || ev.metaKey || picked.length ? togglePick(entry.id) : (selectedId = entry.id))}
+            aria-label="Ouvrir {entry.name}"
+          ></button>
+          <label class="pick" class:shown={picked.length > 0} title="Sélectionner pour fusionner">
+            <input type="checkbox" checked={picked.includes(entry.id)} onchange={() => togglePick(entry.id)} />
+            <span class="visually-hidden">Sélectionner {entry.name}</span>
+          </label>
           <div class="thumb">
             {#if entry.image_url}
               <img src={entry.image_url} alt="" loading="lazy" />
@@ -482,6 +538,26 @@
     {/if}
   {/if}
 </div>
+
+{#if picked.length && codex}
+  {@const pickedEntries = entries.filter((e) => picked.includes(e.id))}
+  {@const pickedDrafts = pickedEntries.filter((e) => e.status === "draft").length}
+  <div class="pickbar" role="toolbar" aria-label="Fiches sélectionnées" transition:fly={{ y: 24, duration: 220 }}>
+    <span class="pick-count">{picked.length} fiche{picked.length > 1 ? "s" : ""}</span>
+    <Button size="sm" disabled={picked.length < 2 || picked.length > 10} onclick={() => (merging = pickedEntries)}>
+      <Icon name="link" size={15} /> Fusionner
+    </Button>
+    {#if pickedDrafts}
+      <Button size="sm" variant="ghost" onclick={() => reviewPicked(true)}><Icon name="check" size={15} /> Valider</Button>
+      <Button size="sm" variant="ghost" onclick={() => reviewPicked(false)}>Écarter</Button>
+    {/if}
+    <button class="pick-clear" onclick={() => (picked = [])} aria-label="Tout désélectionner"><Icon name="close" size={16} /></button>
+  </div>
+{/if}
+
+{#if merging && codex}
+  <MergeModal bibleId={id} entries={merging} kinds={codex.kinds} onclose={() => (merging = null)} ondone={onMerged} />
+{/if}
 
 {#if selected && codex}
   <EntrySheet
@@ -961,6 +1037,105 @@
     height: 100%;
     background: var(--tint);
     transition: width var(--lf-dur-slow) var(--lf-ease-out);
+  }
+  .pick {
+    position: absolute;
+    z-index: 2;
+    top: var(--lf-space-2);
+    left: var(--lf-space-2);
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    background: var(--lf-surface);
+    box-shadow: 0 0 0 1px var(--lf-border);
+    opacity: 0;
+    transition: opacity 0.15s;
+    cursor: pointer;
+  }
+  .card:hover .pick,
+  .pick:focus-within,
+  .pick.shown {
+    opacity: 1;
+  }
+  .pick input {
+    margin: 0;
+    accent-color: var(--lf-accent);
+    cursor: pointer;
+  }
+  .card.picked {
+    outline: 2px solid var(--lf-accent);
+    outline-offset: 2px;
+  }
+  .dupes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 var(--lf-space-3);
+    padding: 10px 14px;
+    border: 1px dashed var(--lf-border);
+    border-radius: var(--lf-radius-lg);
+  }
+  .dupes-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 4px;
+    font-size: var(--lf-text-sm);
+    font-weight: 700;
+  }
+  .dupe {
+    padding: 5px 12px;
+    border: 1px solid var(--lf-border);
+    border-radius: 999px;
+    background: var(--lf-surface);
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    cursor: pointer;
+  }
+  .dupe:hover {
+    border-color: var(--lf-accent);
+    color: var(--lf-accent);
+  }
+  .pickbar {
+    position: fixed;
+    z-index: 20;
+    bottom: var(--lf-space-4);
+    left: 50%;
+    translate: -50% 0;
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-2);
+    padding: 8px 10px 8px 18px;
+    border-radius: 999px;
+    background: var(--lf-ink, #1d1a16);
+    color: #f5efe6;
+    box-shadow: var(--lf-shadow-lg);
+  }
+  .pick-count {
+    margin-right: 6px;
+    font-weight: 700;
+    font-size: var(--lf-text-sm);
+  }
+  .pickbar :global(.btn.ghost),
+  .pickbar :global(button.ghost) {
+    color: #f5efe6;
+  }
+  .pick-clear {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
+  .pick-clear:hover {
+    background: rgb(255 255 255 / 0.12);
   }
   .quick-review {
     position: absolute;

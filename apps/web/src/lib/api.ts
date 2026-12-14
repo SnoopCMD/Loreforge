@@ -44,6 +44,8 @@ export class ApiError extends Error {
   constructor(
     public code: string,
     public status: number,
+    /** Corps JSON de la réponse d'erreur, quand il porte plus que le code. */
+    public body?: unknown,
   ) {
     super(MESSAGES[code] ?? "Une erreur est survenue. Réessayez dans un instant.");
   }
@@ -97,6 +99,8 @@ const MESSAGES: Record<string, string> = {
   invalid_links: "Trop de fiches liées à cette image.",
   invalid_palette: "Cette palette est invalide.",
   already_decided: "Cet élément a déjà été tranché.",
+  section_conflict: "Cette section a été modifiée ailleurs entre-temps.",
+  invalid_merge: "Choisissez au moins deux fiches à fusionner.",
   reorg_quota: "Cinq réorganisations par jour au plus : réessayez demain.",
   reorg_failed: "Le plan n'a pas pu être préparé. Réessayez dans un instant.",
   reorg_stale: "La bible a changé depuis ce plan : préparez-en un nouveau.",
@@ -137,13 +141,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!res.ok) {
     let code = `http_${res.status}`;
+    let body: { error?: string } | undefined;
     try {
-      const body = (await res.json()) as { error?: string };
+      body = (await res.json()) as { error?: string };
       if (body.error) code = body.error;
     } catch {
       /* corps non-JSON */
     }
-    throw new ApiError(code, res.status);
+    throw new ApiError(code, res.status, body);
   }
   return (await res.json()) as T;
 }
@@ -371,6 +376,31 @@ export const applyWriting = (bibleId: string, id: string, entries: WritingDraft[
   request<{ applied: number; created: number }>(`/bibles/${bibleId}/writing/${id}/apply`, json("POST", { entries }));
 export const listSections = async (bibleId: string) =>
   (await request<{ sections: BibleSection[] }>(`/bibles/${bibleId}/sections`)).sections;
+
+// ── Sections de la bible (onglet Bible, R5) ──
+
+export interface BibleSectionFull extends BibleSection {
+  content_md: string;
+  is_base: boolean;
+  axis: string | null;
+  sort_order: number;
+  updated_at: number;
+}
+
+export const listFullSections = async (bibleId: string) =>
+  (await request<{ sections: BibleSectionFull[] }>(`/bibles/${bibleId}/sections`)).sections;
+/** base_updated_at : version lue ; si la section a changé entre-temps, 409 section_conflict. */
+export const updateSection = (
+  bibleId: string,
+  sid: string,
+  body: { title?: string; content_md?: string; base_updated_at?: number },
+) => request<BibleSectionFull>(`/bibles/${bibleId}/sections/${sid}`, json("PUT", body));
+export const createSection = (bibleId: string, title: string) =>
+  request<BibleSectionFull>(`/bibles/${bibleId}/sections`, json("POST", { title }));
+export const deleteSection = (bibleId: string, sid: string) =>
+  request<{ ok: true }>(`/bibles/${bibleId}/sections/${sid}`, { method: "DELETE" });
+export const reorderSections = async (bibleId: string, order: string[]) =>
+  (await request<{ sections: BibleSectionFull[] }>(`/bibles/${bibleId}/sections/reorder`, json("PATCH", { order }))).sections;
 
 /**
  * Envoie un message au partenaire d'écriture et lit sa réponse en flux (SSE :
@@ -652,6 +682,10 @@ export const extractCodex = (bibleId: string) =>
 
 export const reviewDrafts = (bibleId: string, accept: string[] | "all", reject: string[] | "all") =>
   request<{ accepted: number; rejected: number }>(`/bibles/${bibleId}/codex/review`, json("POST", { accept, reject }));
+
+/** Fusionne des fiches en une (celle d'id `into`) : alias, textes, liens et images suivent. */
+export const mergeEntries = (bibleId: string, body: { ids: string[]; into: string; name?: string; kind?: CodexKind }) =>
+  request<{ entry: CodexEntry; removed: string[] }>(`/bibles/${bibleId}/codex/merge`, json("POST", body));
 
 // ── Parties (R3) ───────────────────────────────────────────────────────────
 

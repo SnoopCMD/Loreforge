@@ -32,6 +32,7 @@ import {
   type EntryRow,
 } from "./db";
 import { extractCodex, type ExtractedEntry } from "./extract";
+import { MAX_MERGE, mergeRows } from "./merge";
 import { buildEntityImagePrompt, entityImageSize } from "./entityart";
 import { parsePalette, serializePalette } from "../bibles/palette";
 import { generateOverview, MAX_OVERVIEWS_PER_DAY, readOverview } from "./overview";
@@ -936,6 +937,90 @@ codex.post("/:id/codex/extract", async (c) => {
 // POST /:id/codex/review — valide ou écarte des brouillons en lot.
 // { accept?: string[] | "all", reject?: string[] | "all" } ; seuls les
 // brouillons sont concernés, une entrée déjà au canon n'est jamais supprimée ici.
+// POST /:id/codex/merge — { ids, into, name?, kind? } : fusionne des fiches
+// en une seule (celle d'id `into`). Liens, références et image suivent ; les
+// autres noms deviennent des alias. Rien n'est réécrit, rien ne se perd.
+codex.post("/:id/codex/merge", async (c) => {
+  const bible = await owned(c);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const body = await readJson(c);
+  if (!body) return c.json({ error: "invalid_json" }, 400);
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((v): v is string => typeof v === "string"))] : [];
+  if (ids.length < 2 || ids.length > MAX_MERGE || typeof body.into !== "string" || !ids.includes(body.into)) {
+    return c.json({ error: "invalid_merge" }, 400);
+  }
+  if ("kind" in body && body.kind !== undefined && !isCodexKind(body.kind)) {
+    return c.json({ error: "invalid_kind" }, 400);
+  }
+  const name = typeof body.name === "string" ? cleanString(body.name, MAX_NAME) : "";
+  const marks = ids.map(() => "?").join(",");
+  const { results: rows } = await c.env.DB.prepare(
+    `SELECT * FROM codex_entries WHERE bible_id = ? AND id IN (${marks})`,
+  )
+    .bind(bible.id, ...ids)
+    .all<EntryRow>();
+  if (rows.length !== ids.length) return c.json({ error: "entry_not_found" }, 404);
+
+  const into = body.into;
+  const merged = mergeRows(rows, into, { name: name || undefined, kind: body.kind as CodexKind | undefined });
+  const others = ids.filter((id) => id !== into);
+  const om = others.map(() => "?").join(",");
+  const db = c.env.DB;
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE codex_entries SET kind = ?, name = ?, aliases_json = ?, summary = ?, body_md = ?,
+           fields_json = ?, image_r2_key = ?, image_content_type = ?, status = ?, map_x = ?, map_y = ?,
+           source_section_id = ?, updated_at = ?
+         WHERE id = ? AND bible_id = ?`,
+      )
+      .bind(
+        merged.kind,
+        merged.name,
+        merged.aliases_json,
+        merged.summary,
+        merged.body_md,
+        merged.fields_json,
+        merged.image_r2_key,
+        merged.image_content_type,
+        merged.status,
+        merged.map_x ?? null,
+        merged.map_y ?? null,
+        merged.source_section_id,
+        merged.updated_at,
+        into,
+        bible.id,
+      ),
+    // Les liens des fiches absorbées passent à la fiche gardée…
+    db.prepare(`UPDATE codex_links SET from_id = ? WHERE bible_id = ? AND from_id IN (${om})`).bind(into, bible.id, ...others),
+    db.prepare(`UPDATE codex_links SET to_id = ? WHERE bible_id = ? AND to_id IN (${om})`).bind(into, bible.id, ...others),
+    // … sans lien d'elle à elle-même ni doublon.
+    db.prepare(`DELETE FROM codex_links WHERE bible_id = ? AND from_id = ? AND to_id = ?`).bind(bible.id, into, into),
+    db
+      .prepare(
+        `DELETE FROM codex_links WHERE bible_id = ? AND (from_id = ? OR to_id = ?)
+           AND id NOT IN (SELECT MIN(id) FROM codex_links WHERE bible_id = ? GROUP BY from_id, to_id, relation)`,
+      )
+      .bind(bible.id, into, into, bible.id),
+    // Les images de référence qui illustraient une fiche absorbée illustrent la fiche gardée.
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO moodboard_image_entries (image_id, entry_id, bible_id, created_at)
+         SELECT image_id, ?, bible_id, created_at FROM moodboard_image_entries
+         WHERE bible_id = ? AND entry_id IN (${om})`,
+      )
+      .bind(into, bible.id, ...others),
+    db.prepare(`DELETE FROM moodboard_image_entries WHERE bible_id = ? AND entry_id IN (${om})`).bind(bible.id, ...others),
+    db.prepare(`DELETE FROM codex_entries WHERE bible_id = ? AND id IN (${om})`).bind(bible.id, ...others),
+  ]);
+  // Images des fiches absorbées qui ne servent plus.
+  purge(
+    c,
+    rows.map((r) => r.image_r2_key).filter((k): k is string => !!k && k !== merged.image_r2_key),
+  );
+  return c.json({ entry: toPublicEntry(merged), removed: others });
+});
+
 codex.post("/:id/codex/review", async (c) => {
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);

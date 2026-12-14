@@ -16,6 +16,7 @@
   import { portal } from "../ui/portal";
   import { KIND_LOOK } from "./kinds";
   import { mdHeadings, mdHtml } from "./md";
+  import RichEditor from "./RichEditor.svelte";
 
   // Dossier d'une fiche (R5) : le texte long que la bible consacre à
   // l'entité, à lire et à écrire en pleine page. Rien n'est copié : chaque
@@ -82,7 +83,7 @@
     if (!data) return;
     editing = i;
     draft = data.passages[i].content_md;
-    void tick().then(() => bodyEl?.querySelector<HTMLTextAreaElement>(".editor")?.focus());
+    void tick().then(() => bodyEl?.querySelector<HTMLElement>(".passage .area")?.focus());
   }
   async function save(p: DossierPassage) {
     if (draft === p.content_md) {
@@ -223,9 +224,9 @@
                 {/if}
               </div>
               {#if editing === i}
-                <textarea class="editor" bind:value={draft} rows={Math.min(40, Math.max(10, draft.split("\n").length + 2))} aria-label="Texte du passage"></textarea>
+                <RichEditor value={p.content_md} onchange={(md) => (draft = md)} label="Texte du passage" />
                 <div class="edit-bar">
-                  <span class="hint">Markdown : ### titre, **gras**, *italique*, - liste, &gt; note. Ctrl+S pour enregistrer.</span>
+                  <span class="hint">Ctrl+S pour enregistrer.</span>
                   <Button size="sm" variant="ghost" onclick={() => (editing = null)} disabled={saving}>Annuler</Button>
                   <Button size="sm" onclick={() => save(p)} disabled={saving}>{saving ? "Enregistrement…" : "Enregistrer dans la bible"}</Button>
                 </div>
@@ -248,7 +249,7 @@
                   {#each data.sections as s (s.id)}<option value={s.id}>{s.title}</option>{/each}
                 </select>
               </label>
-              <textarea class="editor" bind:value={newText} rows="16" aria-label="Texte du dossier"></textarea>
+              <RichEditor value={newText} onchange={(md) => (newText = md)} label="Texte du dossier" />
               <div class="edit-bar">
                 <span class="grow"></span>
                 {#if data.passages.length}<Button size="sm" variant="ghost" onclick={() => (creating = false)}>Annuler</Button>{/if}
@@ -537,18 +538,6 @@
     border-radius: 4px;
     background: var(--lf-bg);
     font-size: 0.9em;
-  }
-  .editor {
-    width: 100%;
-    padding: 12px 14px;
-    border-radius: var(--lf-radius-md, 12px);
-    border: 1px solid var(--lf-border);
-    background: var(--lf-bg);
-    color: var(--lf-text);
-    font-family: var(--lf-font-mono, ui-monospace, monospace);
-    font-size: 0.9rem;
-    line-height: 1.55;
-    resize: vertical;
   }
   .edit-bar {
     display: flex;

@@ -173,6 +173,20 @@ describe("édition par sections", () => {
     expect(bible.canon_md).toContain("sel-de-lune");
     expect(bible.canon_md).toContain("## Cosmologie & règles du monde");
 
+    // Écriture depuis une version périmée : refusée, la section à jour est renvoyée.
+    const fresh = (await upd.json()) as Section & { updated_at: number };
+    const stale = await req(cookie, `/api/bibles/${bibleId}/sections/${cosmo.id}`, "PUT", {
+      content_md: "Version périmée.",
+      base_updated_at: fresh.updated_at - 1,
+    });
+    expect(stale.status).toBe(409);
+    expect(((await stale.json()) as { section: { content_md: string } }).section.content_md).toContain("sel-de-lune");
+    const ok = await req(cookie, `/api/bibles/${bibleId}/sections/${cosmo.id}`, "PUT", {
+      content_md: "La magie SUINTE des failles. Le sel-de-lune la marque.",
+      base_updated_at: fresh.updated_at,
+    });
+    expect(ok.status).toBe(200);
+
     // Ajout d'une section personnalisée.
     const added = (await (
       await req(cookie, `/api/bibles/${bibleId}/sections`, "POST", { title: "Le Concile" })
