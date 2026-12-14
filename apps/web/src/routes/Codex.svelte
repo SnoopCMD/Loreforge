@@ -23,6 +23,7 @@
   import Inbox from "../lib/codex/Inbox.svelte";
   import Overview from "../lib/codex/Overview.svelte";
   import WritingModal from "../lib/codex/WritingModal.svelte";
+  import Dossier from "../lib/codex/Dossier.svelte";
   import { KIND_LOOK } from "../lib/codex/kinds";
   import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
@@ -48,6 +49,10 @@
   let writingOpen = $state<{ thread?: string; text?: string } | null>(null);
   // La vue d'ensemble se recharge quand on revient d'une session d'écriture.
   let overviewKey = $state(0);
+  // Dossier ouvert (fiche), et sa clé de rechargement après une session d'écriture.
+  let dossierId = $state<string | null>(null);
+  let dossierKey = $state(0);
+  const dossierEntry = $derived(codex?.entries.find((e) => e.id === dossierId) ?? null);
 
   function openEntry(entryId: string, field?: string) {
     if (field === "map") return setView("map");
@@ -453,12 +458,32 @@
     ondeleted={removeEntry}
     onlinks={setLinks}
     {focusField}
+    ondossier={() => {
+      dossierId = selected.id;
+      selectedId = null;
+    }}
     onselect={(eid) => (selectedId = eid)}
     onclose={() => {
       selectedId = null;
       focusField = null;
     }}
   />
+{/if}
+
+{#if dossierEntry && codex}
+  {#key dossierKey}
+    <Dossier
+      bibleId={id}
+      entry={dossierEntry}
+      kinds={codex.kinds}
+      onclose={() => (dossierId = null)}
+      oncard={() => {
+        selectedId = dossierId;
+        dossierId = null;
+      }}
+      onwrite={(text) => (writingOpen = { text })}
+    />
+  {/key}
 {/if}
 
 {#if writingOpen}
@@ -469,6 +494,7 @@
     onclose={() => {
       writingOpen = null;
       overviewKey++;
+      dossierKey++;
     }}
   />
 {/if}

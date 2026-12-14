@@ -35,6 +35,10 @@ import { extractCodex, type ExtractedEntry } from "./extract";
 import { buildEntityImagePrompt, entityImageSize } from "./entityart";
 import { parsePalette, serializePalette } from "../bibles/palette";
 import { generateOverview, MAX_OVERVIEWS_PER_DAY, readOverview } from "./overview";
+import { appendPassage, defaultSection, findMentions, findPassages, newPassage, replacePassage } from "./dossier";
+import { ensureSections } from "../bibles/classify";
+import { regenerateCanon, type SectionRow } from "../bibles/sections";
+import { reindexBible } from "../rag/store";
 import {
   buildPaintPrompt,
   cleanArtStyle,
@@ -650,6 +654,81 @@ codex.post("/:id/codex/:eid/image/from-reference", async (c) => {
   return c.json({
     entry: toPublicEntry({ ...row, image_r2_key: key, image_content_type: ref.content_type, updated_at: now }),
   });
+});
+
+// ── Dossier d'une fiche (R5) : ses passages dans la bible, éditables ──
+// La bible reste la source du texte détaillé : ces routes la lisent et
+// l'écrivent, puis régénèrent le canon que lit le MJ, comme l'éditeur.
+
+const MAX_PASSAGE_CHARS = 200_000;
+
+async function dossierContext(c: Context<AppEnv>) {
+  const bible = await owned(c);
+  if (!bible) return { error: c.json({ error: "not_found" }, 404) } as const;
+  const row = await loadEntry(c.env.DB, bible.id, c.req.param("eid") ?? "");
+  if (!row) return { error: c.json({ error: "entry_not_found" }, 404) } as const;
+  const { rows } = await ensureSections(c.env.DB, bible, { useAi: false });
+  return { bible, row, sections: rows } as const;
+}
+
+function dossierBody(row: EntryRow, sections: SectionRow[]) {
+  const target = defaultSection(row.kind, sections, row.source_section_id);
+  const who = { name: row.name, aliases: toPublicEntry(row).aliases };
+  const passages = findPassages(who, sections);
+  return {
+    passages,
+    mentions: findMentions(who, sections, passages),
+    sections: sections.filter((s) => s.kind !== "folder").map((s) => ({ id: s.id, title: s.title })),
+    default_section_id: target?.id ?? null,
+  };
+}
+
+async function writeSection(c: Context<AppEnv>, bible: { id: string; title: string }, sectionId: string, md: string) {
+  await c.env.DB.prepare(`UPDATE bible_sections SET content_md = ?, updated_at = ? WHERE id = ? AND bible_id = ?`)
+    .bind(md, Date.now(), sectionId, bible.id)
+    .run();
+  const canon = await regenerateCanon(c.env.DB, bible.id, bible.title);
+  c.executionCtx.waitUntil(reindexBible(c.env, bible.id, canon));
+  return listSections(c.env.DB, bible.id);
+}
+
+// GET /:id/codex/:eid/dossier — les passages de la bible consacrés à la fiche.
+codex.get("/:id/codex/:eid/dossier", async (c) => {
+  const ctx = await dossierContext(c);
+  if ("error" in ctx) return ctx.error;
+  return c.json(dossierBody(ctx.row, ctx.sections));
+});
+
+// PUT /:id/codex/:eid/dossier — { section_id, original_md, content_md } :
+// réécrit un passage en place. 409 si le passage a changé entre-temps.
+codex.put("/:id/codex/:eid/dossier", async (c) => {
+  const ctx = await dossierContext(c);
+  if ("error" in ctx) return ctx.error;
+  const body = await readJson(c);
+  const sectionId = typeof body?.section_id === "string" ? body.section_id : "";
+  const original = typeof body?.original_md === "string" ? body.original_md : "";
+  const next = typeof body?.content_md === "string" ? body.content_md : null;
+  if (!original || next === null || next.length > MAX_PASSAGE_CHARS) return c.json({ error: "invalid_passage" }, 400);
+  const section = ctx.sections.find((s) => s.id === sectionId && s.kind !== "folder");
+  if (!section) return c.json({ error: "section_not_found" }, 404);
+  const md = replacePassage(section.content_md, original, next);
+  if (md === null) return c.json({ error: "dossier_conflict" }, 409);
+  const rows = await writeSection(c, ctx.bible, section.id, md);
+  return c.json(dossierBody(ctx.row, rows));
+});
+
+// POST /:id/codex/:eid/dossier — { section_id, content_md } : écrit un premier
+// passage (titré au nom de la fiche) à la fin de la section choisie.
+codex.post("/:id/codex/:eid/dossier", async (c) => {
+  const ctx = await dossierContext(c);
+  if ("error" in ctx) return ctx.error;
+  const body = await readJson(c);
+  const text = typeof body?.content_md === "string" ? body.content_md.trim() : "";
+  if (!text || text.length > MAX_PASSAGE_CHARS) return c.json({ error: "invalid_passage" }, 400);
+  const section = ctx.sections.find((s) => s.id === body?.section_id && s.kind !== "folder");
+  if (!section) return c.json({ error: "section_not_found" }, 404);
+  const rows = await writeSection(c, ctx.bible, section.id, appendPassage(section.content_md, newPassage(ctx.row.name, text)));
+  return c.json(dossierBody(ctx.row, rows), 201);
 });
 
 codex.get("/:id/codex/:eid/image", async (c) => {

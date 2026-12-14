@@ -35,6 +35,8 @@
     references?: MoodboardImage[];
     /** Champ à mettre en avant à l'ouverture (zones floues, R5). */
     focusField?: string | null;
+    /** Ouvre le dossier (texte long tiré de la bible). */
+    ondossier?: () => void;
     onsaved: (entry: CodexEntry) => void;
     ondeleted: (id: string) => void;
     onlinks: (links: CodexLink[]) => void;
@@ -42,7 +44,7 @@
     onclose: () => void;
   }
 
-  let { bibleId, entry, kinds, entries, links, references = [], focusField = null, onsaved, ondeleted, onlinks, onselect, onclose }: Props =
+  let { bibleId, entry, kinds, entries, links, references = [], focusField = null, ondossier, onsaved, ondeleted, onlinks, onselect, onclose }: Props =
     $props();
 
   interface Draft {
@@ -313,6 +315,13 @@
   </header>
 
   <div class="body" bind:this={bodyEl}>
+    {#if ondossier}
+      <button class="dossier-btn" onclick={ondossier}>
+        <Icon name="library" size={18} />
+        <span><strong>Dossier</strong><em>Le texte détaillé de la bible : parcours, histoire, nœuds…</em></span>
+        <Icon name="arrow" size={16} />
+      </button>
+    {/if}
     <label class="field">
       <span class="label">Autres noms <em>séparés par des virgules</em></span>
       <input bind:value={draft.aliases} placeholder="Surnoms, titres, autres graphies…" />
@@ -497,6 +506,32 @@
   }
   .field {
     border-radius: 8px;
+  }
+  .dossier-btn {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--lf-border);
+    background: linear-gradient(120deg, color-mix(in srgb, var(--tint, var(--lf-accent)) 10%, var(--lf-bg)), var(--lf-bg));
+    color: var(--lf-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .dossier-btn:hover {
+    border-color: var(--lf-accent);
+  }
+  .dossier-btn span {
+    flex: 1;
+    display: grid;
+  }
+  .dossier-btn em {
+    font-style: normal;
+    font-size: var(--lf-text-xs);
+    color: var(--lf-text-dim);
   }
   .ref-strip {
     position: absolute;

@@ -97,6 +97,9 @@ const MESSAGES: Record<string, string> = {
   invalid_links: "Trop de fiches liées à cette image.",
   invalid_palette: "Cette palette est invalide.",
   already_decided: "Cet élément a déjà été tranché.",
+  dossier_conflict: "Ce passage a changé entre-temps dans la bible : le dossier a été rechargé, reprenez votre modification.",
+  invalid_passage: "Le texte du dossier est vide ou trop long.",
+  section_not_found: "Cette section de la bible n'existe plus.",
   writing_failed: "La réponse s'est interrompue. Réessayez.",
   not_configured: "Le service d'IA n'est pas configuré sur ce serveur.",
   too_many_sessions: "Cet univers a atteint son nombre maximal de sessions d'écriture (50).",
@@ -416,6 +419,39 @@ export async function sendWritingMessage(
   if (title === null) throw new ApiError("writing_failed", 502);
   return title;
 }
+
+// ── Dossier d'une fiche (R5) : ses passages dans la bible ──
+
+export interface DossierPassage {
+  section_id: string;
+  section_title: string;
+  /** Titre du passage, null = la section entière. */
+  heading: string | null;
+  level: number;
+  content_md: string;
+  exact: boolean;
+}
+export interface DossierMention {
+  section_id: string;
+  section_title: string;
+  heading: string | null;
+  excerpt: string;
+}
+export interface Dossier {
+  passages: DossierPassage[];
+  mentions: DossierMention[];
+  sections: Array<{ id: string; title: string }>;
+  default_section_id: string | null;
+}
+export const getDossier = (bibleId: string, entryId: string) =>
+  request<Dossier>(`/bibles/${bibleId}/codex/${entryId}/dossier`);
+export const updatePassage = (bibleId: string, entryId: string, sectionId: string, original: string, next: string) =>
+  request<Dossier>(
+    `/bibles/${bibleId}/codex/${entryId}/dossier`,
+    json("PUT", { section_id: sectionId, original_md: original, content_md: next }),
+  );
+export const createPassage = (bibleId: string, entryId: string, sectionId: string, text: string) =>
+  request<Dossier>(`/bibles/${bibleId}/codex/${entryId}/dossier`, json("POST", { section_id: sectionId, content_md: text }));
 
 // ── Vue d'ensemble de l'univers (R5) ──
 

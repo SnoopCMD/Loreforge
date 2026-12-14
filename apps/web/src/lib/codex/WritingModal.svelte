@@ -44,7 +44,7 @@
   let currentId = $state<string | null>(null);
   let messages = $state<WritingMessage[]>([]);
   // svelte-ignore state_referenced_locally
-  let input = $state(initialText ? `J'aimerais creuser cette piste : ${initialText}` : "");
+  let input = $state(initialText);
   let streaming = $state<string | null>(null);
   let busy = $state<"load" | "send" | "integrate" | "apply" | null>("load");
   let error = $state<string | null>(null);

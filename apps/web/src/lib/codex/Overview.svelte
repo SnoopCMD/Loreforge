@@ -199,7 +199,7 @@
             {#each o.threads as t (t)}
               <li>
                 <span>{t}</span>
-                <button class="talk" onclick={() => onwrite({ text: t })} title="En parler en session d'écriture">
+                <button class="talk" onclick={() => onwrite({ text: `J'aimerais creuser cette piste : ${t}` })} title="En parler en session d'écriture">
                   <Icon name="feather" size={14} /> Creuser
                 </button>
               </li>
