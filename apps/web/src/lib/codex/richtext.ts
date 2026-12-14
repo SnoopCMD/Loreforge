@@ -156,6 +156,11 @@ function inlineMd(node: Node): string {
       out += "\n";
     } else if (tag === "UL" || tag === "OL") {
       // Sous-liste : traitée par listMd.
+    } else if (tag === "A") {
+      // Lien interne : seul format de lien conservé ; un lien collé d'ailleurs garde son texte.
+      const ref = child.dataset.ref ?? (child.getAttribute("href")?.startsWith("#bible:") ? child.getAttribute("href")!.slice(7) : "");
+      const inner = inlineMd(child);
+      out += ref && inner.trim() ? `[${inner}](#bible:${ref})` : inner;
     } else if (BLOCK_TAGS.has(tag)) {
       const inner = inlineMd(child);
       out += (out && !out.endsWith("\n") ? "\n" : "") + inner;

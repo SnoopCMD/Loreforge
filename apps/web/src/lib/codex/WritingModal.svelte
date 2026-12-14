@@ -3,21 +3,19 @@
   import { fade, fly } from "svelte/transition";
   import {
     ApiError,
-    applyWriting,
     createWritingThread,
     deleteWritingThread,
     getWritingThread,
-    integrateWriting,
-    listSections,
     listWritingThreads,
+    planWriting,
     sendWritingMessage,
-    type BibleSection,
-    type WritingDraft,
+    type EditPlan,
     type WritingMessage,
     type WritingThread,
   } from "../api";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
+  import EditReview from "./EditReview.svelte";
   import { portal } from "../ui/portal";
   import { mdHtml } from "./md";
 
@@ -50,9 +48,7 @@
   let error = $state<string | null>(null);
 
   // Relecture avant ajout à la bible.
-  let drafts = $state<WritingDraft[] | null>(null);
-  let summary = $state("");
-  let sections = $state<BibleSection[]>([]);
+  let plan = $state<EditPlan | null>(null);
   let applied = $state<string | null>(null);
 
   let feedEl = $state<HTMLElement | null>(null);
@@ -82,7 +78,7 @@
 
   async function open(id: string) {
     error = null;
-    drafts = null;
+    plan = null;
     applied = null;
     currentId = id;
     messages = [];
@@ -104,7 +100,7 @@
       threads = [t, ...threads];
       currentId = t.id;
       messages = [];
-      drafts = null;
+      plan = null;
       applied = null;
       inputEl?.focus();
     } catch (err) {
@@ -170,30 +166,9 @@
     busy = "integrate";
     error = null;
     try {
-      const [res, secs] = await Promise.all([integrateWriting(bibleId, id), listSections(bibleId)]);
-      sections = secs.filter((s) => s.kind !== "folder");
-      summary = res.summary;
-      drafts = res.entries.map((d) => ({ ...d, section_id: sections.some((s) => s.id === d.section_id) ? d.section_id : "" }));
+      plan = await planWriting(bibleId, id);
     } catch (err) {
       fail(err, "La relecture de la session a échoué.");
-    } finally {
-      busy = null;
-    }
-  }
-
-  async function apply() {
-    if (!currentId || !drafts) return;
-    const entries = drafts.map((d) => ({ ...d, content_md: d.content_md.trim() })).filter((d) => d.content_md);
-    if (!entries.length) return;
-    busy = "apply";
-    error = null;
-    try {
-      const r = await applyWriting(bibleId, currentId, entries);
-      applied = `${r.applied} bloc${r.applied > 1 ? "s" : ""} ajouté${r.applied > 1 ? "s" : ""} à la bible${r.created ? `, dont ${r.created} en nouvelle section` : ""}.`;
-      drafts = null;
-      onapplied?.();
-    } catch (err) {
-      fail(err, "L'ajout à la bible a échoué.");
     } finally {
       busy = null;
     }
@@ -240,37 +215,23 @@
       </nav>
 
       <section class="main">
-        {#if drafts}
+        {#if plan}
           <div class="review" in:fade={{ duration: 150 }}>
             <div class="review-head">
               <h3>Ce qui rejoindrait la bible</h3>
-              {#if summary}<p>{summary}</p>{/if}
-              <p class="hint">Relisez, corrigez, choisissez la section. Rien n'est écrit avant « Ajouter ».</p>
+              <p class="hint">Chaque modification est montrée à sa place. Rien n'est écrit avant « Appliquer ».</p>
             </div>
-            {#if !drafts.length}
-              <p class="empty">Rien à intégrer pour l'instant : la discussion n'a pas encore arrêté de décision.</p>
-            {/if}
-            {#each drafts as d, i (i)}
-              <article class="draft">
-                <div class="draft-bar">
-                  <select bind:value={d.section_id} aria-label="Section de destination">
-                    {#each sections as s (s.id)}<option value={s.id}>{s.title}</option>{/each}
-                    <option value="">＋ Nouvelle section « {d.title} »</option>
-                  </select>
-                  <button class="link" onclick={() => drafts && (drafts = drafts.filter((_, j) => j !== i))}>Retirer</button>
-                </div>
-                <textarea rows="5" bind:value={d.content_md} aria-label="Texte du bloc"></textarea>
-              </article>
-            {/each}
-            <div class="review-actions">
-              <Button variant="ghost" onclick={() => (drafts = null)} disabled={busy === "apply"}>Retour à la discussion</Button>
-              {#if drafts.length}
-                <Button onclick={apply} disabled={busy === "apply"}>
-                  <Icon name="check" size={16} />
-                  {busy === "apply" ? "Ajout…" : `Ajouter ${drafts.length} bloc${drafts.length > 1 ? "s" : ""} à la bible`}
-                </Button>
-              {/if}
-            </div>
+            <EditReview
+              {bibleId}
+              {plan}
+              applyLabel="Appliquer à la bible"
+              oncancel={() => (plan = null)}
+              ondone={(_s, n) => {
+                plan = null;
+                applied = `${n} modification${n > 1 ? "s" : ""} appliquée${n > 1 ? "s" : ""} à la bible.`;
+                onapplied?.();
+              }}
+            />
           </div>
         {:else}
           <div class="feed" bind:this={feedEl} aria-live="polite">
@@ -543,9 +504,7 @@
     line-height: 1.5;
     resize: vertical;
   }
-  .composer-bar,
-  .review-actions,
-  .draft-bar {
+  .composer-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -589,28 +548,6 @@
   .empty {
     color: var(--lf-text-dim);
     font-size: var(--lf-text-sm);
-  }
-  .draft {
-    display: grid;
-    gap: 6px;
-    padding: var(--lf-space-3);
-    border-radius: var(--lf-radius-md, 12px);
-    border: 1px solid var(--lf-border);
-    background: var(--lf-bg);
-  }
-  .draft-bar select {
-    flex: 1;
-    min-width: 0;
-    padding: 5px 8px;
-    border-radius: 8px;
-    border: 1px solid var(--lf-border);
-    background: var(--lf-surface);
-    color: var(--lf-text);
-    font: inherit;
-    font-size: var(--lf-text-sm);
-  }
-  .review-actions {
-    justify-content: flex-end;
   }
   .applied,
   .error {

@@ -3,8 +3,10 @@
   import {
     ApiError,
     decideProposal,
+    planIntegration,
     updateEntry,
     type CanonProposal,
+    type EditPlan,
     type CodexEntry,
     type CodexKindSpec,
   } from "../api";
@@ -12,6 +14,7 @@
   import Icon from "../ui/Icon.svelte";
   import { KIND_LOOK } from "./kinds";
   import { gapsOf, matchEntries } from "./inbox";
+  import EditReview from "./EditReview.svelte";
 
   // Boîte « À faire » de l'atelier (R5) : une seule file pour tout ce que
   // l'auteur doit trancher — inventions des parties, réponses aux zones
@@ -89,12 +92,34 @@
     setTimeout(() => done === msg && (done = null), 3500);
   }
 
+  // Accepter = préparer l'intégration à sa place dans la bible, puis la
+  // relire (EditReview) avant que rien ne soit écrit.
+  let plans = $state<Record<string, EditPlan>>({});
+
   async function accept(p: CanonProposal) {
     busy = p.id;
     error = null;
     const text = textOf(p).trim();
+    const origin =
+      p.source === "gap"
+        ? `L'auteur répond à une question sur une zone floue de son univers${p.source_comment ? ` (« ${p.source_comment} »)` : ""}.`
+        : p.source === "comment"
+          ? "Elle vient d'un retour de l'auteur après une partie ; il l'a validée."
+          : "Le meneur de jeu l'a inventée en cours de partie ; l'auteur l'a validée.";
     try {
-      const res = await decideProposal(bibleId, p.id, "accept", text !== p.content_md ? text : undefined);
+      plans[p.id] = await planIntegration(bibleId, text, origin);
+      editing = null;
+    } catch (err) {
+      error = err instanceof ApiError ? err.message : "L'intégration n'a pas pu être préparée.";
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function accepted(p: CanonProposal, sections: { title: string }[]) {
+    const text = textOf(p).trim();
+    delete plans[p.id];
+    try {
       // La fiche rattachée garde la trace, dans ses notes : c'est là que
       // l'auteur la retrouvera en relisant l'élément.
       const entry = byId.get(targetOf(p));
@@ -103,15 +128,12 @@
         onsaved(await updateEntry(bibleId, entry.id, { body_md: note }));
       }
       onproposals(proposals.filter((x) => x.id !== p.id));
-      const where = res.woven?.sections.filter(Boolean).join(", ");
+      const where = sections.map((s) => s.title).join(", ");
       say(
-        `Ajouté au canon${where ? ` (${where})` : ""}${entry ? ` et à la fiche « ${entry.name} »` : ""}.`,
+        `${where ? `Intégré à la bible (${where})` : "Classé"}${entry ? ` et noté dans la fiche « ${entry.name} »` : ""}.`,
       );
     } catch (err) {
-      error = err instanceof ApiError ? err.message : "L'élément n'a pas pu être accepté.";
-    } finally {
-      busy = null;
-      editing = null;
+      error = err instanceof ApiError ? err.message : "La fiche n'a pas pu être mise à jour.";
     }
   }
 
@@ -182,7 +204,19 @@
             {#if p.source_comment}
               <p class="context">{p.source === "gap" ? "Question : " : "Vous : "}{p.source_comment}</p>
             {/if}
-            {#if editing === p.id}
+            {#if plans[p.id]}
+              <div class="plan">
+                <EditReview
+                  {bibleId}
+                  plan={plans[p.id]}
+                  proposalId={p.id}
+                  applyLabel="Intégrer"
+                  emptyAction="Classer sans modifier la bible"
+                  oncancel={() => delete plans[p.id]}
+                  ondone={(sections) => accepted(p, sections)}
+                />
+              </div>
+            {:else if editing === p.id}
               <!-- svelte-ignore a11y_autofocus -->
               <textarea
                 rows="4"
@@ -194,7 +228,7 @@
             {:else}
               <p class="text">{textOf(p)}</p>
             {/if}
-            <div class="actions">
+            <div class="actions" class:hidden={!!plans[p.id]}>
               <label class="attach">
                 <span>Fiche</span>
                 <select value={tid} onchange={(e) => (targets[p.id] = e.currentTarget.value)}>
@@ -217,7 +251,7 @@
                 </Button>
               {/if}
               <Button size="sm" onclick={() => accept(p)} disabled={busy === p.id || !textOf(p).trim()}>
-                <Icon name="check" size={14} /> {busy === p.id ? "Tissage…" : "Accepter"}
+                <Icon name="check" size={14} /> {busy === p.id ? "Préparation…" : "Accepter"}
               </Button>
             </div>
           </article>
@@ -395,6 +429,12 @@
     font: inherit;
     line-height: 1.5;
     resize: vertical;
+  }
+  .actions.hidden {
+    display: none;
+  }
+  .plan {
+    margin-top: var(--lf-space-2);
   }
   .actions {
     display: flex;

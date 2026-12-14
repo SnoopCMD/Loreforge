@@ -35,6 +35,7 @@
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
   import Icon from "../lib/ui/Icon.svelte";
+  import { XREF_EVENT, onXrefClick, type XrefTarget } from "../lib/codex/xref";
 
   // Atelier d'un univers, volet Codex : les entrées typées de la bible,
   // l'extraction assistée et sa validation en lot, la fiche de chaque entrée.
@@ -114,6 +115,19 @@
     // Garde le volet au rechargement, sans empiler d'historique.
     history.replaceState(null, "", `#/univers/${id}${VIEW_PATH[v]}`);
   }
+
+  // Lien interne suivi hors de l'onglet Bible (dossier, fiche…) : on y va.
+  let xrefFocus = $state<XrefTarget | null>(null);
+  function onXref(e: Event) {
+    if (view === "bible") return; // l'onglet Bible s'en charge
+    xrefFocus = (e as CustomEvent<XrefTarget>).detail;
+    selectedId = null;
+    setView("bible");
+  }
+  $effect(() => {
+    window.addEventListener(XREF_EVENT, onXref);
+    return () => window.removeEventListener(XREF_EVENT, onXref);
+  });
 
   // ── Filtres ──
   let kindFilter = $state<CodexKind | "all" | "draft">("all");
@@ -248,7 +262,8 @@
   }
 </script>
 
-<div class="codex">
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="codex" onclick={onXrefClick}>
   <header class="head">
     <a class="back" href="#/bibliotheque"><Icon name="arrow" size={16} /> Bibliothèque</a>
     <Eyebrow text="Atelier · Codex" />
@@ -389,6 +404,7 @@
         bibleId={id}
         {entries}
         onselect={(eid) => (selectedId = eid)}
+        focus={xrefFocus}
         onchanged={() => getReorgStatus(id).then((r) => (reorg = r), () => {})}
       />
     {:else if view === "plots"}
@@ -626,6 +642,13 @@
 {/if}
 
 <style>
+  .codex :global(a.xref) {
+    color: var(--lf-accent);
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
   .views {
     display: inline-flex;
     gap: 4px;

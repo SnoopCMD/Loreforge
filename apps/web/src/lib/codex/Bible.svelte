@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { fade } from "svelte/transition";
   import {
     ApiError,
+    analyzeSection,
     createSection,
     deleteSection,
     listFullSections,
@@ -10,11 +11,14 @@
     updateSection,
     type BibleSectionFull,
     type CodexEntry,
+    type EditPlan,
   } from "../api";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
   import { mdHeadings } from "./md";
   import RichEditor from "./RichEditor.svelte";
+  import EditReview from "./EditReview.svelte";
+  import { XREF_EVENT, type XrefTarget } from "./xref";
 
   // Onglet Bible (R5) : la bible elle-même, section par section, dans un
   // éditeur visuel. Enregistrement automatique quelques secondes après la
@@ -24,10 +28,13 @@
     entries,
     onselect,
     onchanged,
+    focus = null,
   }: {
     bibleId: string;
     entries: CodexEntry[];
     onselect: (entryId: string) => void;
+    /** Cible d'un lien interne suivi depuis un autre onglet. */
+    focus?: XrefTarget | null;
     /** Titres ou ordre changés : l'atelier peut revoir ce qui en dépend. */
     onchanged?: () => void;
   } = $props();
@@ -95,7 +102,89 @@
       loadError = err instanceof ApiError ? err.message : "La bible n'a pas pu être chargée.";
     }
   }
-  onMount(() => void load(null));
+  onMount(() => {
+    void load(null).then(() => {
+      const f = untrack(() => focus);
+      if (f) void goTo(f);
+    });
+    const onXref = (e: Event) => void goTo((e as CustomEvent<XrefTarget>).detail);
+    window.addEventListener(XREF_EVENT, onXref);
+    return () => window.removeEventListener(XREF_EVENT, onXref);
+  });
+
+  // ── Liens internes ──
+
+  /** Ce qu'un lien peut viser : chaque section et ses intertitres. */
+  const targets = $derived(
+    (sections ?? [])
+      .filter((s) => s.kind === "section")
+      .map((s) => ({
+        section: s.title,
+        headings: [
+          ...new Set(
+            mdHeadings(s.content_md)
+              .filter((h) => h.level >= 3)
+              .map((h) => h.text),
+          ),
+        ],
+      })),
+  );
+  let flashMsg = $state<string | null>(null);
+
+  async function goTo(t: XrefTarget) {
+    if (!sections) return;
+    const want = fold(t.section);
+    const target = sections.find((s) => fold(s.title) === want) ?? sections.find((s) => fold(s.title).includes(want));
+    if (!target) {
+      flashMsg = `Lien cassé : la section « ${t.section} » n'existe plus.`;
+      return;
+    }
+    flashMsg = null;
+    await open(target.id);
+    await tick();
+    requestAnimationFrame(() => {
+      const area = document.querySelector<HTMLElement>(".bible .area");
+      let el: HTMLElement | null = null;
+      if (t.heading) {
+        const h = fold(t.heading);
+        el = Array.from(area?.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6") ?? []).find((x) => fold(x.textContent ?? "") === h) ?? null;
+        if (!el) flashMsg = `Intertitre « ${t.heading} » introuvable dans « ${target.title} ».`;
+      }
+      (el ?? document.querySelector<HTMLElement>(".bible .head"))?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (el) {
+        el.classList.add("flash");
+        setTimeout(() => el?.classList.remove("flash"), 1600);
+      }
+    });
+  }
+
+  // ── Analyse (doublons, contradictions, passages flous) ──
+  let analysis = $state<{ sid: string; plan: EditPlan } | null>(null);
+  let analyzing = $state(false);
+
+  async function analyze() {
+    if (!selected || analyzing) return;
+    const sid = selected.id;
+    if (!(await flush())) return;
+    analyzing = true;
+    saveError = null;
+    try {
+      analysis = { sid, plan: await analyzeSection(bibleId, sid) };
+    } catch (err) {
+      saveError = err instanceof ApiError ? err.message : "L'analyse a échoué.";
+    } finally {
+      analyzing = false;
+    }
+  }
+
+  async function analysisDone(n: number) {
+    analysis = null;
+    await load(selectedId);
+    if (n) {
+      status = "saved";
+      onchanged?.();
+    }
+  }
 
   // ── Enregistrement ──
 
@@ -157,6 +246,7 @@
   async function open(sid: string) {
     if (sid === selectedId) return;
     if (!(await flush())) return;
+    analysis = null;
     selectedId = sid;
     confirmDelete = false;
     status = "idle";
@@ -275,6 +365,11 @@
             <span class="status" data-s={status} aria-live="polite">
               {#if status === "dirty"}Modifié{:else if status === "saving"}Enregistrement…{:else if status === "saved"}<Icon name="check" size={14} /> Enregistré dans la bible{:else if status === "error"}Non enregistré{/if}
             </span>
+            {#if selected.kind === "section" && selected.content_md.trim()}
+              <Button size="sm" variant="secondary" onclick={analyze} disabled={analyzing || !!analysis}>
+                <Icon name="wand" size={14} /> {analyzing ? "Analyse…" : "Analyser"}
+              </Button>
+            {/if}
             <button class="icon" onclick={() => move(-1)} disabled={k <= 0} title="Monter" aria-label="Monter la section">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
             </button>
@@ -306,6 +401,23 @@
         {:else if saveError}
           <p class="error" role="alert">{saveError}</p>
         {/if}
+        {#if flashMsg}<p class="error" role="status">{flashMsg}</p>{/if}
+
+        {#if analyzing}
+          <p class="muted" aria-live="polite">Relecture de « {selected.title} » : doublons, contradictions, passages flous, renvois… (une trentaine de secondes)</p>
+        {/if}
+        {#if analysis && analysis.sid === selected.id}
+          <div class="analysis" in:fade={{ duration: 150 }}>
+            <h3>Analyse de « {selected.title} »</h3>
+            <EditReview
+              {bibleId}
+              plan={analysis.plan}
+              applyLabel="Corriger"
+              oncancel={() => (analysis = null)}
+              ondone={(_s, n) => analysisDone(n)}
+            />
+          </div>
+        {/if}
 
         {#if inSection.length}
           <div class="ents">
@@ -323,6 +435,7 @@
             <RichEditor
               value={selected.content_md}
               onchange={onEdit}
+              {targets}
               label="Texte de la section {selected.title}"
               placeholder="Cette section est vide. Écrivez ici : intertitres, listes, citations… tout est mis en forme au fil de la frappe."
             />
@@ -501,6 +614,28 @@
     stroke-linejoin: round;
   }
   .confirm,
+  .analysis {
+    border: 1px solid var(--lf-accent);
+    border-radius: var(--lf-radius-lg);
+    padding: var(--lf-space-3) var(--lf-space-4);
+    background: var(--lf-bg);
+  }
+  .analysis h3 {
+    margin: 0 0 var(--lf-space-2);
+    font-family: var(--lf-font-display);
+    font-size: var(--lf-text-lg);
+  }
+  .bible :global(.area .flash) {
+    animation: xref-flash 1.6s ease-out;
+  }
+  @keyframes xref-flash {
+    from {
+      background: var(--lf-accent-soft);
+    }
+    to {
+      background: transparent;
+    }
+  }
   .conflict {
     display: flex;
     flex-wrap: wrap;

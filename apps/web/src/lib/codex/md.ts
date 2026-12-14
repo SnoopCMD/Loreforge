@@ -4,8 +4,21 @@
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+function refTitle(ref: string): string {
+  try {
+    return `Aller à : ${ref.split("/").map(decodeURIComponent).join(" › ")}`;
+  } catch {
+    return "Aller à la section";
+  }
+}
+
 export function inline(s: string): string {
   return esc(s)
+    // Lien interne de la bible : la cible voyage dans data-ref (pas de href, le routeur est en #).
+    .replace(
+      /\[([^\]\n]+)\]\(#bible:([^)\s"<>]+)\)/g,
+      (_m, text: string, ref: string) => `<a class="xref" data-ref="${ref}" title="${esc(refTitle(ref)).replace(/"/g, "&quot;")}">${text}</a>`,
+    )
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>")

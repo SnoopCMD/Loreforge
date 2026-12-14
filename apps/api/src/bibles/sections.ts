@@ -94,6 +94,14 @@ export type CanonNode = Pick<SectionRow, "title" | "content_md"> &
  * L'ordre relatif des sections (sort_order global) est préservé au sein de
  * chaque niveau. Inverse conceptuel de parseCanonSections côté client.
  */
+/**
+ * Les liens internes de l'atelier (« [texte](#bible:Section/Intertitre) »)
+ * servent à l'auteur ; le canon lu par le MJ n'en garde que le texte.
+ */
+export function stripXrefs(md: string): string {
+  return md.replace(/\[([^\]\n]+)\]\(#bible:[^)\s]*\)/g, "$1");
+}
+
 export function renderCanon(bibleTitle: string, sections: CanonNode[]): string {
   const ids = new Set(
     sections.map((s) => s.id).filter((id): id is string => !!id),
@@ -112,7 +120,7 @@ export function renderCanon(bibleTitle: string, sections: CanonNode[]): string {
     for (const s of nodes) {
       const hashes = "#".repeat(Math.min(2 + depth, 6));
       const title = s.title.trim() || "Sans titre";
-      const body = s.content_md.trim();
+      const body = stripXrefs(s.content_md.trim());
       parts.push(body === "" ? `${hashes} ${title}` : `${hashes} ${title}\n\n${body}`);
       const kids = s.id ? byParent.get(s.id) : undefined;
       if (kids) emit(kids, depth + 1);

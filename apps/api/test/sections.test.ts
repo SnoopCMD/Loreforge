@@ -29,6 +29,13 @@ describe("renderCanon", () => {
       "# Les Mondes Fêlés\n\n## Cosmologie\n\nLa magie vient des failles.\n\n## Vide\n",
     );
   });
+
+  it("ne garde que le texte des liens internes de l'atelier", () => {
+    const canon = renderCanon("W", [
+      { title: "Personnages", content_md: "Alliée du [Serpent Rouge](#bible:Factions/Serpent%20Rouge), voir [la carte](https://x.test)." },
+    ]);
+    expect(canon).toContain("Alliée du Serpent Rouge, voir [la carte](https://x.test).");
+  });
 });
 
 describe("heuristicClassify", () => {

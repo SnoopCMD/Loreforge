@@ -101,6 +101,10 @@ const MESSAGES: Record<string, string> = {
   already_decided: "Cet élément a déjà été tranché.",
   section_conflict: "Cette section a été modifiée ailleurs entre-temps.",
   invalid_merge: "Choisissez au moins deux fiches à fusionner.",
+  edits_quota: "Quarante relectures par jour au plus : réessayez demain.",
+  edits_failed: "La relecture a échoué. Réessayez.",
+  edits_stale: "Un passage visé n'est plus dans le texte (la section a changé, ou une modification décochée le préparait) : relancez la relecture.",
+  invalid_edits: "Aucune modification à appliquer.",
   reorg_quota: "Cinq réorganisations par jour au plus : réessayez demain.",
   reorg_failed: "Le plan n'a pas pu être préparé. Réessayez dans un instant.",
   reorg_stale: "La bible a changé depuis ce plan : préparez-en un nouveau.",
@@ -374,6 +378,42 @@ export const integrateWriting = (bibleId: string, id: string) =>
   request<{ summary: string; entries: WritingDraft[] }>(`/bibles/${bibleId}/writing/${id}/integrate`, json("POST", {}));
 export const applyWriting = (bibleId: string, id: string, entries: WritingDraft[]) =>
   request<{ applied: number; created: number }>(`/bibles/${bibleId}/writing/${id}/apply`, json("POST", { entries }));
+// ── Modifications ciblées de la bible (R5) ──
+export type EditOp = "replace" | "insert_after" | "append" | "new_section";
+export interface BibleEdit {
+  section_id: string;
+  op: EditOp;
+  find: string;
+  text: string;
+  reason: string;
+  new_title?: string;
+  section_title: string;
+  preview: { context_before: string; removed: string; added: string; context_after: string };
+}
+export type FindingKind = "integration" | "doublon" | "contradiction" | "flou" | "renvoi" | "forme";
+export interface Finding {
+  kind: FindingKind;
+  title: string;
+  explanation: string;
+  edits: BibleEdit[];
+}
+export interface EditPlan {
+  summary: string;
+  findings: Finding[];
+  dropped: number;
+}
+export const planIntegration = (bibleId: string, text: string, origin?: string) =>
+  request<EditPlan>(`/bibles/${bibleId}/edits/integrate`, json("POST", { text, origin }));
+export const planWriting = (bibleId: string, id: string) =>
+  request<EditPlan>(`/bibles/${bibleId}/writing/${id}/plan`, json("POST", {}));
+export const analyzeSection = (bibleId: string, sectionId: string) =>
+  request<EditPlan>(`/bibles/${bibleId}/edits/analyze`, json("POST", { section_id: sectionId }));
+export const applyBibleEdits = (bibleId: string, edits: BibleEdit[], proposalId?: string) =>
+  request<{ ok: true; sections: BibleSectionFull[] }>(
+    `/bibles/${bibleId}/edits/apply`,
+    json("POST", { edits, proposal_id: proposalId }),
+  );
+
 export const listSections = async (bibleId: string) =>
   (await request<{ sections: BibleSection[] }>(`/bibles/${bibleId}/sections`)).sections;
 

@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import Icon from "../ui/Icon.svelte";
   import { editorToMd, pastedHtml, rememberBlocks, toEditorHtml } from "./richtext";
+  import { XREF_PREFIX, followRef, makeRef, parseRef, refLabel, type XrefTarget } from "./xref";
 
   // Éditeur visuel : intertitres, gras, italique, listes, citations, tableaux.
   // Le markdown reste le format enregistré, l'auteur ne le voit jamais. Pour
@@ -12,12 +13,15 @@
     placeholder = "Écrivez ici…",
     label = "Texte",
     autofocus = false,
+    targets,
   }: {
     value: string;
     onchange: (md: string) => void;
     placeholder?: string;
     label?: string;
     autofocus?: boolean;
+    /** Sections (et leurs intertitres) qu'un lien interne peut viser ; sans elles, pas de liens. */
+    targets?: Array<{ section: string; headings: string[] }>;
   } = $props();
 
   let root: HTMLDivElement;
@@ -69,7 +73,120 @@
     return found;
   }
 
+  // ── Liens internes ──
+  let wrap: HTMLDivElement;
+  let saved: Range | null = null;
+  /** Lien existant que le sélecteur va modifier (le champ de recherche prend le focus). */
+  let editing: HTMLElement | null = null;
+  let picker = $state(false);
+  let query = $state("");
+  let pickHint = $state<string | null>(null);
+  let link = $state<HTMLElement | null>(null);
+  let linkPos = $state({ x: 0, y: 0 });
+  let queryEl = $state<HTMLInputElement | null>(null);
+
+  const fold = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const choices = $derived.by(() => {
+    const q = fold(query.trim());
+    const out: Array<XrefTarget & { depth: number }> = [];
+    for (const t of targets ?? []) {
+      const heads = t.headings.filter((h) => !q || fold(h).includes(q) || fold(t.section).includes(q));
+      if (!q || fold(t.section).includes(q) || heads.length) out.push({ section: t.section, depth: 0 });
+      for (const h of heads) out.push({ section: t.section, heading: h, depth: 1 });
+    }
+    return out.slice(0, 80);
+  });
+
+  function trackLink() {
+    const node = document.getSelection()?.anchorNode ?? null;
+    const el = node ? ((node instanceof HTMLElement ? node : node.parentElement)?.closest("a.xref, a[data-ref]") as HTMLElement | null) : null;
+    link = el && root.contains(el) ? el : null;
+    if (link && wrap) {
+      const a = link.getBoundingClientRect();
+      const w = wrap.getBoundingClientRect();
+      linkPos = { x: Math.max(0, a.left - w.left), y: a.bottom - w.top + 4 };
+    }
+  }
+
+  function openPicker() {
+    pickHint = null;
+    const sel = document.getSelection();
+    const r = sel?.rangeCount ? sel.getRangeAt(0) : null;
+    if (!r || !root.contains(r.commonAncestorContainer)) {
+      pickHint = "Sélectionnez d'abord le texte à transformer en lien.";
+      return;
+    }
+    if (r.collapsed && !link) {
+      pickHint = "Sélectionnez d'abord le texte à transformer en lien.";
+      return;
+    }
+    saved = r.cloneRange();
+    editing = r.collapsed ? link : null;
+    query = "";
+    picker = true;
+    requestAnimationFrame(() => queryEl?.focus());
+  }
+
+  function decorate(a: HTMLElement, ref: string) {
+    a.dataset.ref = ref;
+    a.removeAttribute("href");
+    a.classList.add("xref");
+    a.title = `Aller à : ${refLabel(parseRef(ref))} (Ctrl+clic)`;
+  }
+
+  function choose(t: XrefTarget) {
+    picker = false;
+    const ref = makeRef(t);
+    if (editing) {
+      decorate(editing, ref);
+      editing = null;
+      emit();
+      return;
+    }
+    if (!saved || saved.collapsed) return;
+    root.focus();
+    const sel = document.getSelection();
+    if (saved && sel) {
+      sel.removeAllRanges();
+      sel.addRange(saved);
+    }
+    document.execCommand("createLink", false, XREF_PREFIX + ref);
+    for (const a of Array.from(root.querySelectorAll<HTMLElement>(`a[href^="${XREF_PREFIX}"]`))) {
+      decorate(a, a.getAttribute("href")!.slice(XREF_PREFIX.length));
+    }
+    sel?.collapseToEnd();
+    trackLink();
+    emit();
+  }
+
+  function unlink() {
+    if (!link) return;
+    link.replaceWith(...Array.from(link.childNodes));
+    link = null;
+    emit();
+  }
+
+  function pickerKey(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      picker = false;
+      root.focus();
+    } else if (e.key === "Enter" && choices.length) {
+      e.preventDefault();
+      choose(choices[0]);
+    }
+  }
+
+  function onclick(e: MouseEvent) {
+    const a = (e.target as HTMLElement).closest?.("a.xref, a[data-ref]") as HTMLElement | null;
+    if (a?.dataset.ref && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      followRef(a.dataset.ref);
+    }
+  }
+
   function refreshState() {
+    trackLink();
     if (!root || !root.contains(document.getSelection()?.anchorNode ?? null)) return;
     const block = currentBlock();
     const tag = block?.tagName ?? "P";
@@ -245,7 +362,7 @@
   }
 </script>
 
-<div class="rich">
+<div class="rich" bind:this={wrap}>
   <div class="tools" role="toolbar" aria-label="Mise en forme">
     <select
       aria-label="Style du paragraphe"
@@ -274,8 +391,42 @@
     <button type="button" class:on={style === "blockquote"} title="Citation" aria-label="Citation" onmousedown={(e) => e.preventDefault()} onclick={() => setStyle(style === "blockquote" ? "p" : "blockquote")}>
       <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M5 6v12M9 8h10M9 12h10M9 16h6" /></svg>
     </button>
+    {#if targets}
+      <span class="sep" aria-hidden="true"></span>
+      <button type="button" class:on={!!link} title="Lien vers une section de la bible" aria-label="Lien vers une section" onmousedown={(e) => e.preventDefault()} onclick={openPicker}>
+        <Icon name="link" size={16} />
+      </button>
+    {/if}
     <span class="hint">« - », « 1. », « ### » en début de ligne ; Tab pour décaler une puce</span>
   </div>
+  {#if pickHint}<p class="pick-hint" role="status">{pickHint}</p>{/if}
+  {#if picker}
+    <div class="picker" role="dialog" aria-label="Choisir la cible du lien">
+      <input bind:this={queryEl} bind:value={query} placeholder="Section ou intertitre…" onkeydown={pickerKey} aria-label="Chercher une section" />
+      <ul>
+        {#each choices as c, i (i)}
+          <li>
+            <button type="button" class:sub={c.depth === 1} onclick={() => choose(c)}>
+              {c.heading ?? c.section}
+            </button>
+          </li>
+        {:else}
+          <li class="none">Aucune section ne correspond.</li>
+        {/each}
+      </ul>
+      <button type="button" class="cancel" onclick={() => { picker = false; root.focus(); }}>Annuler</button>
+    </div>
+  {/if}
+  {#if link && !picker}
+    {@const t = parseRef(link.dataset.ref ?? "")}
+    <div class="bubble" style="left: {linkPos.x}px; top: {linkPos.y}px">
+      <button type="button" class="go" onmousedown={(e) => e.preventDefault()} onclick={() => followRef(link?.dataset.ref ?? "")}>
+        <Icon name="arrow" size={13} /> {refLabel(t)}
+      </button>
+      <button type="button" onmousedown={(e) => e.preventDefault()} onclick={openPicker}>Changer</button>
+      <button type="button" onmousedown={(e) => e.preventDefault()} onclick={unlink}>Retirer</button>
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     bind:this={root}
@@ -291,6 +442,7 @@
     {oninput}
     {onkeydown}
     {onpaste}
+    {onclick}
     onkeyup={refreshState}
     onmouseup={refreshState}
   ></div>
@@ -298,6 +450,7 @@
 
 <style>
   .rich {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -369,6 +522,125 @@
     .hint {
       display: none;
     }
+  }
+  .pick-hint {
+    margin: 0;
+    padding: 4px 12px;
+    font-size: var(--lf-text-sm);
+    color: var(--lf-text-dim);
+    background: var(--lf-bg);
+  }
+  .picker {
+    position: absolute;
+    top: 46px;
+    right: 8px;
+    z-index: 3;
+    width: min(340px, calc(100% - 16px));
+    max-height: 360px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--lf-border-strong);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface-raised, var(--lf-surface));
+    box-shadow: var(--lf-shadow-lg);
+  }
+  .picker input {
+    padding: 6px 8px;
+    border: 1px solid var(--lf-border);
+    border-radius: 8px;
+    background: var(--lf-surface);
+    color: var(--lf-text);
+    font: inherit;
+    font-size: var(--lf-text-sm);
+  }
+  .picker ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    flex: 1;
+  }
+  .picker li button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--lf-text);
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .picker li button.sub {
+    padding-left: 22px;
+    font-weight: 400;
+    color: var(--lf-text-dim);
+  }
+  .picker li button:hover,
+  .picker li:first-child button:only-child:focus {
+    background: var(--lf-accent-soft);
+    color: var(--lf-text);
+  }
+  .picker .none {
+    padding: 6px 8px;
+    color: var(--lf-text-dim);
+    font-size: var(--lf-text-sm);
+  }
+  .picker .cancel {
+    align-self: flex-end;
+    border: 0;
+    background: none;
+    color: var(--lf-text-dim);
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    cursor: pointer;
+  }
+  .bubble {
+    position: absolute;
+    z-index: 2;
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--lf-border-strong);
+    border-radius: 8px;
+    background: var(--lf-surface-raised, var(--lf-surface));
+    box-shadow: var(--lf-shadow);
+    font-size: var(--lf-text-sm);
+  }
+  .bubble button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    border-radius: 6px;
+    padding: 3px 8px;
+    background: none;
+    color: var(--lf-text-dim);
+    font: inherit;
+    cursor: pointer;
+  }
+  .bubble button:hover {
+    background: var(--lf-bg);
+    color: var(--lf-text);
+  }
+  .bubble .go {
+    color: var(--lf-accent);
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .area :global(a.xref) {
+    color: var(--lf-accent);
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-underline-offset: 3px;
+    cursor: text;
   }
   .area {
     position: relative;
