@@ -467,6 +467,48 @@ describe("multi M1 — jets et tour par tour", () => {
     expect(lastAnthropicPrompt()).toContain("Mira");
   });
 
+  it("fait tourner la main même quand le MJ redit le même ordre à chaque tour", async () => {
+    const { hote, joueur, sessionId } = await table("ordre-redit");
+    const combat = scene({
+      choices: [
+        { character: "J1", options: ["Je frappe", "Je pare"] },
+        { character: "J2", options: ["Je tire", "Je fuis"] },
+      ],
+      patch: { turn_mode: "sequential", turn_order: ["J1", "J2"] },
+    });
+    await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je dégaine" });
+    mockAnthropicScene(["Le combat commence."], combat);
+    await finDuTour(hote, sessionId, await post(hote, `/api/sessions/${sessionId}/turn/resolve`));
+
+    // Kaelen joue ; le MJ redit « sequential, J1 puis J2 » : la main passe
+    // quand même à Mira. En v1, elle revenait à J1 à chaque tour.
+    mockAnthropicScene(["Kaelen frappe."], combat);
+    await finDuTour(
+      hote,
+      sessionId,
+      await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je frappe" }),
+    );
+    const refus = await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je refrappe" });
+    expect(refus.status).toBe(409);
+    expect(((await refus.json()) as { awaiting: string }).awaiting).toBe("Mira Sol");
+
+    mockAnthropicScene(["Mira tire."], combat);
+    await finDuTour(
+      joueur,
+      sessionId,
+      await post(joueur, `/api/sessions/${sessionId}/turn`, { player_input: "je tire" }),
+    );
+    // Retour à Kaelen, puis le MJ repasse en simultané : tout le monde peut agir.
+    mockAnthropicScene(["L'ombre s'enfuit."], scene({ patch: { turn_mode: "simultaneous" } }));
+    await finDuTour(
+      hote,
+      sessionId,
+      await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je poursuis" }),
+    );
+    const libre = await post(joueur, `/api/sessions/${sessionId}/turn`, { player_input: "je souffle" });
+    expect(libre.status).toBe(202);
+  });
+
   it("donne la main à celui que le MJ interpelle en passant au tour par tour", async () => {
     const { hote, joueur, sessionId } = await table("main-interpellee");
     await post(hote, `/api/sessions/${sessionId}/turn`, { player_input: "je dégaine" });

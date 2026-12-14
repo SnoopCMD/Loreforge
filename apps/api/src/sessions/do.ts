@@ -2646,7 +2646,6 @@ export class GameSession extends DurableObject<Env> {
               // persisté : il vaut pour les tours suivants, pas seulement
               // celui-ci. L'ordre arrive en sièges : il est rangé en clés
               // d'état (qui font foi) et en noms (pour l'affichage).
-              ordreVientDEtreFixe = true;
               const keys = [
                 ...new Set(
                   event.order
@@ -2654,6 +2653,21 @@ export class GameSession extends DurableObject<Env> {
                     .filter((k): k is string => k !== null),
                 ),
               ];
+              // Le MJ redit souvent le régime en cours. Le reprendre comme un
+              // nouvel ordre remettait la main au premier à chaque tour : en
+              // tour par tour, c'était toujours à J1.
+              const actuel = await this.turnMode();
+              const memeOrdre =
+                keys.length === 0 ||
+                (actuel.keys ?? []).join(",") === keys.join(",");
+              console.log(
+                `[game-session] régime ${meta.sessionId} : ${event.value}`,
+                { ordre: keys.length, inchange: actuel.value === event.value && memeOrdre },
+              );
+              if (actuel.value === event.value && (event.value === "simultaneous" || memeOrdre)) {
+                break;
+              }
+              ordreVientDEtreFixe = true;
               const order = keys.map(
                 (k) => seated.find((r) => r.key === k)?.name ?? "Joueur",
               );
@@ -3191,7 +3205,7 @@ export class GameSession extends DurableObject<Env> {
     const tenu = Boolean(await this.ctx.storage.get<boolean>("turn_order_hold"));
     const suivant = label(keys[(tenu ? index : index + 1) % keys.length]);
     const ordre = keys.map(label).filter(Boolean).join(", ");
-    return `Régime : tour par tour (ordre : ${ordre}).${suivant ? ` Après ce tour, la main est à ${suivant} : les options sont pour lui seul.` : ""}`;
+    return `Régime : tour par tour (ordre : ${ordre}).${suivant ? ` Après ce tour, la main est à ${suivant} : les options sont pour lui seul.` : ""} Garde ce régime tant que l'ordre compte (combat, poursuite, joute verbale) ; dès qu'il ne compte plus, repasse en simultaneous.`;
   }
 
   /** Entrées du codex de l'univers ; vide si l'univers n'en a pas. */

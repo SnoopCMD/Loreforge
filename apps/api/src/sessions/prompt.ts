@@ -476,7 +476,8 @@ savoir quand une scène change de nature, via patch.turn_mode :
   ce tour (le CONTEXTE DU TOUR le nomme) ; un jet peut viser n'importe qui.
   En passant en tour par tour, ouvre l'ordre par celui à qui tu t'adresses.
 - unchanged : tous les autres tours. Ne change le régime QUE lorsqu'il change
-  vraiment : au début d'un combat, et à sa fin pour revenir en simultané.`;
+  vraiment : au début d'un combat, et à sa fin pour revenir en simultané.
+  Ne redonne pas turn_order à chaque tour : la main tourne toute seule.`;
 
 /**
  * Bloc d'état volatile injecté en tête du message joueur ENVOYÉ au modèle
