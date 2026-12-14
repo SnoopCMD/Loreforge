@@ -238,7 +238,7 @@
                   <Icon name="edit" size={14} /> Éditer
                 </Button>
               {/if}
-              <Button size="sm" onclick={() => accept(p)} disabled={busy === p.id || !textOf(p).trim()}>
+              <Button loading={busy === p.id} size="sm" onclick={() => accept(p)} disabled={busy === p.id || !textOf(p).trim()}>
                 <Icon name="check" size={14} /> {busy === p.id ? "Préparation…" : "Accepter"}
               </Button>
             </div>

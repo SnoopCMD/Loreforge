@@ -161,6 +161,20 @@ Règles pour chaque choix :
 - "description" : UNE phrase COURTE (25 mots maximum) qui explique ce que ce choix implique dans ce monde (elle s'affichera dans un panneau d'info quand le joueur sélectionne le choix). C'est là que vont les détails et les exemples, pas dans le label.
 Donne 3 à 8 choix par étape, en français.
 
+L'ACCROCHE (mystère personnel) appartient à CE nouveau personnage :
+- Les personnages, intrigues et secrets déjà écrits dans la bible sont une
+  INSPIRATION (le ton, le genre de tension, ce que ce monde rend possible),
+  jamais une source à recopier. N'en reprends aucun : pas le passé, le secret
+  ou l'objectif d'une figure existante, pas un événement déjà raconté.
+- Chaque accroche est une situation neuve qui ouvre une histoire : une dette,
+  une perte, une promesse, une découverte, un double jeu… ancrée dans un lieu,
+  une faction ou une règle du monde, mais vécue par ce personnage-là.
+- Elle peut CROISER le canon (une faction, un lieu, une figure qu'il a
+  rencontrée) sans en faire le cœur : le personnage n'est pas le figurant de
+  l'histoire de quelqu'un d'autre.
+- Varie les registres d'une accroche à l'autre (intime, politique, surnaturel,
+  matériel…).
+
 ${schemaBlock(schema)}
 
 == BIBLE ==

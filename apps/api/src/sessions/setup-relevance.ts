@@ -21,6 +21,8 @@ export interface ScoredGap {
   /** 0-10 : probabilité que le MJ doive trancher cette lacune cette fois-ci. */
   relevance: number;
   why: string;
+  /** La question telle qu'elle se pose pour cette session. */
+  question: string;
 }
 
 export interface RelevanceContext {
@@ -52,6 +54,10 @@ export const RELEVANCE_SYSTEM_PROMPT = `Tu tries des zones floues de bible d'uni
 - Une lacune sur l'arc, la quête ou le contrat d'un AUTRE personnage de la
   bible reste basse, même si ce personnage est central dans l'univers : ce
   n'est pas lui que le joueur incarne. Seule exception : le fil rouge le nomme.
+  Une ressemblance de thème ne suffit pas : une commande passée au personnage
+  joué n'est pas « le contrat qui lance tel autre personnage » ; une lacune
+  dont le texte nomme une autre figure reste basse si la session ne la croise
+  pas.
 - Sans fil rouge, ne suppose pas que la partie suivra l'intrigue principale de
   la bible : elle part du personnage joué.
 - Une lacune sur une faction que le personnage ne croisera pas, ou sur une
@@ -61,7 +67,15 @@ export const RELEVANCE_SYSTEM_PROMPT = `Tu tries des zones floues de bible d'uni
   travaille, les règles de sa propre nature, les gens de son allégeance)
   obtient un score haut.
 - Sois sévère : mieux vaut trois lacunes vraiment pertinentes, ou une seule,
-  que six approximatives.
+  que six approximatives. AUCUNE est souvent la bonne réponse : quand le
+  personnage et le fil rouge reposent sur ce que la bible couvre déjà (un
+  cadre, une trame, un scénario complet), ne garde rien au-dessus de 6.
+- "question" : pour chaque lacune notée 7 ou plus, la question à poser au
+  joueur POUR CETTE SESSION, en une ou deux phrases, tutoiement : centrée sur
+  son personnage et son fil rouge, sans nommer de figure que la session ne
+  croise pas, terminée par ce qu'il peut établir (ex. « Qui fabrique les
+  prototypes qu'Elara conçoit pour l'Observatoire, et par quel circuit ? »).
+  Pour une lacune notée moins de 7, une chaîne vide.
 - Si, et seulement si, aucune lacune de la liste n'est pertinente alors que la
   session touche visiblement une zone que la bible ne couvre pas (typiquement
   une capacité du personnage dont les règles ne sont pas définies), décris
@@ -100,11 +114,12 @@ export const RELEVANCE_OUTPUT_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["gap_id", "relevance", "why"],
+        required: ["gap_id", "relevance", "why", "question"],
         properties: {
           gap_id: { type: "string", description: "Identifiant fourni (g1, g2…)" },
           relevance: { type: "integer", description: "0-10" },
           why: { type: "string", description: "Une demi-phrase" },
+          question: { type: "string", description: "Question reformulée pour cette session, ou vide" },
         },
       },
     },
@@ -152,7 +167,7 @@ export function parseRelevance(
 
   if (Array.isArray(body.gaps)) {
     for (const row of body.gaps) {
-      const r = (row ?? {}) as { gap_id?: unknown; relevance?: unknown; why?: unknown };
+      const r = (row ?? {}) as { gap_id?: unknown; relevance?: unknown; why?: unknown; question?: unknown };
       const id = typeof r.gap_id === "string" ? r.gap_id.trim() : "";
       const gap = byId.get(id);
       if (!gap || seen.has(id)) continue;
@@ -161,6 +176,7 @@ export function parseRelevance(
         gap,
         relevance: clampScore(r.relevance),
         why: typeof r.why === "string" ? r.why.trim() : "",
+        question: typeof r.question === "string" ? r.question.trim().slice(0, 400) : "",
       });
     }
   }
@@ -187,7 +203,7 @@ export function selectRelevantGaps(verdict: RelevanceVerdict): RichnessGap[] {
     .filter((s) => s.relevance >= RELEVANCE_THRESHOLD)
     .sort((a, b) => b.relevance - a.relevance)
     .slice(0, MAX_SETUP_QUESTIONS)
-    .map((s) => s.gap);
+    .map((s) => (s.question ? { ...s.gap, question: s.question } : s.gap));
   if (kept.length > 0) return kept;
   return verdict.adHoc ? [verdict.adHoc] : [];
 }

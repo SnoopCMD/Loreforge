@@ -243,7 +243,7 @@
           ></textarea>
           <div class="ask-actions">
             <button type="button" class="link" onclick={() => (f.asking = false)} disabled={f.fixing}>Annuler</button>
-            <Button size="sm" onclick={() => askFix(f)} disabled={f.fixing}>
+            <Button loading={f.fixing} size="sm" onclick={() => askFix(f)} disabled={f.fixing}>
               <Icon name="wand" size={14} />
               {f.fixing ? "Rédaction…" : "Proposer"}
             </Button>
@@ -263,9 +263,9 @@
   <footer>
     <Button variant="ghost" onclick={oncancel} disabled={busy}>Annuler</Button>
     {#if !all.length && !allCards.length && emptyAction}
-      <Button onclick={() => apply(true)} disabled={busy}>{busy ? "…" : emptyAction}</Button>
+      <Button loading={!!busy} onclick={() => apply(true)} disabled={busy}>{busy ? "…" : emptyAction}</Button>
     {:else if all.length || allCards.length}
-      <Button onclick={() => apply()} disabled={busy || !total}>
+      <Button loading={!!busy} onclick={() => apply()} disabled={busy || !total}>
         <Icon name="check" size={15} />
         {busy ? "Application…" : `${applyLabel} (${total})`}
       </Button>

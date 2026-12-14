@@ -7,16 +7,21 @@
     size?: "sm" | "md" | "lg";
     /** Rendu en lien (<a>) quand fourni. */
     href?: string;
+    /** Attente (l'IA travaille) : animation dans le bouton, désactivé. */
+    loading?: boolean;
     children: Snippet;
   }
 
-  let { variant = "primary", size = "md", href, children, ...rest }: Props = $props();
+  let { variant = "primary", size = "md", href, loading = false, children, ...rest }: Props = $props();
 </script>
 
 {#if href}
   <a class="btn {variant} {size}" {href}>{@render children()}</a>
 {:else}
-  <button class="btn {variant} {size}" {...rest}>{@render children()}</button>
+  <button class="btn {variant} {size}" class:loading {...rest} disabled={loading || rest.disabled} aria-busy={loading || undefined}>
+    {#if loading}<span class="spin" aria-hidden="true"></span>{/if}
+    {@render children()}
+  </button>
 {/if}
 
 <style>
@@ -40,6 +45,31 @@
       color var(--lf-dur-fast) var(--lf-ease),
       transform var(--lf-dur-fast) var(--lf-ease),
       box-shadow var(--lf-dur-fast) var(--lf-ease);
+  }
+  .spin {
+    width: 0.95em;
+    height: 0.95em;
+    flex: none;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    animation: spin 0.8s linear infinite;
+  }
+  .loading {
+    cursor: progress;
+  }
+  .loading :global(svg) {
+    display: none;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation-duration: 2.4s;
+    }
   }
   .btn:active:not(:disabled) {
     transform: translateY(1px) scale(0.99);

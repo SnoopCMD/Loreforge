@@ -184,7 +184,7 @@
         {:else}
           <textarea bind:value={pasted} rows="8" placeholder={"# Mon univers\n\n## Cosmologie\n…"}></textarea>
           <div class="paste-actions">
-            <Button disabled={importing || !pasted.trim()} onclick={() => runImport(() => importBibleMarkdown(pasted, importTitle.trim() || undefined))}>
+            <Button loading={importing} disabled={importing || !pasted.trim()} onclick={() => runImport(() => importBibleMarkdown(pasted, importTitle.trim() || undefined))}>
               {importing ? "Import en cours…" : "Créer la bible"}
             </Button>
           </div>

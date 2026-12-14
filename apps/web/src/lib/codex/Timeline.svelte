@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { onMount } from "svelte";
   import { fade, slide } from "svelte/transition";
   import {
@@ -197,7 +198,7 @@
     <div class="empty">
       <h2>Pas encore de chronologie</h2>
       <p>La frise lit la section « Chronologie » de la bible. Elle n'existe pas dans cet univers.</p>
-      <Button onclick={() => askPlan("gather")} disabled={!!planning}>
+      <Button loading={!!planning} onclick={() => askPlan("gather")} disabled={!!planning}>
         <Icon name="wand" size={15} /> {planning ? "Recherche…" : "La composer d'après la bible"}
       </Button>
     </div>
@@ -212,11 +213,11 @@
       <div class="tools">
         <Button size="sm" variant="ghost" onclick={() => goBible()}><Icon name="edit" size={14} /> Ouvrir dans la bible</Button>
         {#if section.content_md.trim()}
-          <Button size="sm" variant="secondary" onclick={() => askPlan("format")} disabled={!!planning || !!plan}>
+          <Button loading={planning === "format"} size="sm" variant="secondary" onclick={() => askPlan("format")} disabled={!!planning || !!plan}>
             <Icon name="wand" size={14} /> {planning === "format" ? "Mise en forme…" : "Mettre en forme"}
           </Button>
         {/if}
-        <Button size="sm" variant="secondary" onclick={() => askPlan("gather")} disabled={!!planning || !!plan}>
+        <Button loading={planning === "gather"} size="sm" variant="secondary" onclick={() => askPlan("gather")} disabled={!!planning || !!plan}>
           <Icon name="search" size={14} /> {planning === "gather" ? "Recherche…" : "Chercher les dates ailleurs"}
         </Button>
       </div>
@@ -224,9 +225,7 @@
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if planning}
-      <p class="muted" aria-live="polite">
-        {planning === "format" ? "Mise au format de frise, sans rien retirer…" : "Lecture de toute la bible à la recherche d'événements situés dans le temps…"} (une trentaine de secondes)
-      </p>
+      <Thinking text={`${planning === "format" ? "Mise au format de frise, sans rien retirer…" : "Lecture de toute la bible à la recherche d'événements situés dans le temps…"} (une trentaine de secondes)`} />
     {/if}
     {#if plan}
       <div class="plan" in:fade={{ duration: 150 }}>
@@ -430,8 +429,7 @@
     font-family: var(--lf-font-display);
     font-size: var(--lf-text-2xl);
   }
-  .sub,
-  .muted {
+  .sub {
     margin: 2px 0 0;
     color: var(--lf-text-dim);
     font-size: var(--lf-text-sm);

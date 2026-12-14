@@ -123,6 +123,7 @@ export function selectSetupGaps(
 
 /** Question posée au joueur pour une zone floue donnée. */
 export function gapQuestion(gap: RichnessGap): string {
+  if (gap.question?.trim()) return `Zone floue de ta bible (${gap.axis}) : ${gap.question.trim()}`;
   return `Zone floue de ta bible (${gap.axis}) : ${gap.description} Que veux-tu établir pour cette session ?`;
 }
 

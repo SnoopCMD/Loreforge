@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { tick } from "svelte";
   import { fade, fly } from "svelte/transition";
   import Icon from "../ui/Icon.svelte";
@@ -295,7 +296,7 @@
       {#if game.live}
         <div class="gm recent live">{@html narrationHtml(game.live)}<span class="caret"></span></div>
       {:else if game.busy && !game.rolling}
-        <p class="thinking" in:fade>{game.closingAct ? "L'acte se referme…" : "Le narrateur prend la parole…"}</p>
+        <div class="thinking" in:fade><Thinking text={game.closingAct ? "L'acte se referme…" : "Le narrateur prend la parole…"} /></div>
       {/if}
     </div>
 

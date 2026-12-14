@@ -173,3 +173,23 @@ describe("parseRelevance — une réponse abîmée ne fait pas poser n'importe q
     expect(selectRelevantGaps(parseRelevance({}, GAPS))).toEqual([]);
   });
 });
+
+describe("question reformulée pour la session", () => {
+  it("accompagne la lacune retenue et remplace le texte brut de la bible", async () => {
+    const { gapQuestion } = await import("../src/sessions/prompt");
+    const v = parseRelevance(
+      {
+        gaps: [
+          { gap_id: "g3", relevance: 8, why: "", question: "Où s'arrête le territoire du club de Nyss ?" },
+          { gap_id: "g1", relevance: 2, why: "", question: "" },
+        ],
+        ad_hoc: null,
+      },
+      GAPS,
+    );
+    const kept = selectRelevantGaps(v);
+    expect(kept).toEqual([{ ...GAPS[2], question: "Où s'arrête le territoire du club de Nyss ?" }]);
+    expect(gapQuestion(kept[0])).toBe("Zone floue de ta bible (geography) : Où s'arrête le territoire du club de Nyss ?");
+    expect(gapQuestion(GAPS[0])).toContain("Que veux-tu établir pour cette session ?");
+  });
+});

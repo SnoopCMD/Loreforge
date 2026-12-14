@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { onMount } from "svelte";
   import { fade } from "svelte/transition";
   import {
@@ -225,7 +226,7 @@
     </section>
   {:else if writing || !data}
     <section class="reading skeleton" aria-busy="true">
-      <p class="hint">{writing ? "Lecture de la bible et des fiches… une trentaine de secondes." : "Chargement…"}</p>
+      <Thinking text={writing ? "Lecture de la bible et des fiches… une trentaine de secondes." : "Chargement…"} />
       <div class="parts">
         {#each [0, 1, 2] as i (i)}<div class="part ghost-card"></div>{/each}
       </div>
@@ -622,7 +623,6 @@
     margin: 0;
     max-width: 50ch;
   }
-  .hint,
   .muted {
     margin: 0;
     color: var(--lf-text-dim);

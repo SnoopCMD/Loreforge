@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { ApiError, setTrame, suggestTrames } from "../api";
@@ -91,13 +92,13 @@
           </label>
         {/each}
         <div class="row">
-          <Button type="submit" size="lg" disabled={game.busy}>
+          <Button loading={game.busy} type="submit" size="lg" disabled={game.busy}>
             {game.busy ? "La scène s'ouvre…" : "Ouvrir la scène 1"}
           </Button>
         </div>
       </form>
       {#if game.busy}
-        <p class="live" in:fade>{game.live ? "Le narrateur prend la parole…" : "Le narrateur relit votre univers…"}</p>
+        <div class="live" in:fade><Thinking text={game.live ? "Le narrateur prend la parole…" : "Le narrateur relit votre univers…"} /></div>
       {/if}
     {/if}
 

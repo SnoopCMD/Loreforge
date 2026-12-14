@@ -329,7 +329,7 @@
       <Button variant="secondary" size="sm" onclick={paint} disabled={!layout || phase !== "ready"}>
         <Icon name="sparkle" size={15} /> {painted ? "Repeindre" : "Peindre"}
       </Button>
-      <Button size="md" onclick={keep} disabled={!layout || phase !== "ready"}>
+      <Button loading={phase === "saving"} size="md" onclick={keep} disabled={!layout || phase !== "ready"}>
         <Icon name="check" size={16} /> {phase === "saving" ? "Enregistrement…" : "Utiliser cette carte"}
       </Button>
     </div>

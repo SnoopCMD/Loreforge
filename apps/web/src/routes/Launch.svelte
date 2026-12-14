@@ -1,17 +1,22 @@
 <script lang="ts">
+  import Thinking from "../lib/ui/Thinking.svelte";
   import { fly } from "svelte/transition";
   import {
     ApiError,
     createSession,
     getBible,
     getCodex,
+    getOverview,
+    listBibles,
     listCharacters,
+    type Overview,
     type CodexEntry,
     type CharacterCard,
     type SessionFormat,
   } from "../lib/api";
   import { go } from "../lib/router.svelte";
   import Creator from "../lib/play/Creator.svelte";
+  import { sheetRows } from "../lib/sheet";
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
   import Icon from "../lib/ui/Icon.svelte";
@@ -38,6 +43,8 @@
   }
 
   let title = $state("");
+  let cover = $state<string | null>(null);
+  let overview = $state<Overview | null>(null);
   let characters = $state<CharacterCard[] | null>(null);
   let loadError = $state<string | null>(null);
   let picked = $state<string | null>(null);
@@ -45,17 +52,30 @@
   let launching = $state(false);
   let message = $state<string | null>(null);
   let creating = $state<"quiz" | "forge" | null>(null);
+  let fresh = $state<string | null>(null);
 
   function created(c: CharacterCard) {
     characters = [{ ...c, mine: true }, ...(characters ?? [])];
     picked = c.id;
+    fresh = c.id;
     creating = null;
   }
+
+  // Fiche de présentation du personnage choisi.
+  const chosen = $derived(characters?.find((c) => c.id === picked) ?? null);
+  const concept = $derived(typeof chosen?.sheet?.concept === "string" ? chosen.sheet.concept : "");
+  const rows = $derived(sheetRows(chosen?.sheet).filter((r) => r.key !== "concept"));
 
   async function load() {
     try {
       const [bible, list] = await Promise.all([getBible(id), listCharacters(id)]);
       title = bible.title;
+      void listBibles()
+        .then((list) => (cover = list.find((b) => b.id === id)?.cover_url ?? null))
+        .catch(() => {});
+      void getOverview(id)
+        .then((o) => (overview = o.overview))
+        .catch(() => {});
       characters = list;
       picked = list.find((c) => c.mine)?.id ?? list[0]?.id ?? null;
     } catch (err) {
@@ -93,8 +113,17 @@
 </script>
 
 <div class="launch">
-  <a class="back" href={`#/univers/${id}`}><Icon name="arrow" size={16} /> {title || "Univers"}</a>
-  <Eyebrow text="Nouvelle partie" />
+  <a class="back" href="#/parties/nouvelle"><Icon name="arrow" size={16} /> Choisir un autre monde</a>
+  <section class="world">
+    {#if cover}<span class="w-cover" style="background-image: url('{cover}')"></span>{/if}
+    <div>
+      <Eyebrow text="Nouvelle partie" />
+      <p class="w-title">{title || "…"}</p>
+      {#if overview?.tagline}<p class="w-tagline">{overview.tagline}</p>{/if}
+      {#if overview?.pitch}<p class="w-pitch">{overview.pitch.length > 360 ? `${overview.pitch.slice(0, 360).replace(/\s\S*$/, "")}…` : overview.pitch}</p>{/if}
+      <a class="w-more" href={`#/univers/${id}`}>Ouvrir l'atelier de ce monde</a>
+    </div>
+  </section>
   <h1>Qui entre en scène ?</h1>
   {#if startId && start}
     <div class="start" in:fly={{ y: -6, duration: 250 }}>
@@ -113,7 +142,7 @@
   {#if loadError}
     <p class="msg">{loadError}</p>
   {:else if !characters}
-    <p class="muted">Les personnages se réveillent…</p>
+    <Thinking text="Les personnages se réveillent…" />
   {:else}
     <div class="characters">
       {#each characters as c, i (c.id)}
@@ -140,6 +169,33 @@
         </span>
       </button>
     </div>
+    {#if chosen && !creating}
+      {#key chosen.id}
+        <article class="portrait" in:fly={{ y: 8, duration: 250 }}>
+          <div class="p-head">
+            <span class="p-mono">{chosen.name.slice(0, 1)}</span>
+            <div>
+              {#if fresh === chosen.id}<span class="p-new">Nouveau personnage</span>{:else if chosen.is_canon}<span class="p-new">Personnage canon</span>{/if}
+              <h2 class="p-name">{chosen.name}</h2>
+              {#if concept}<p class="p-concept">{concept}</p>{/if}
+            </div>
+          </div>
+          {#if rows.length}
+            <dl class="p-sheet">
+              {#each rows as r (r.key)}
+                <div><dt>{r.label}</dt><dd>{r.value}</dd></div>
+              {/each}
+            </dl>
+          {/if}
+          {#if chosen.skills?.length}
+            <p class="p-skills">
+              {#each chosen.skills as s (s.name)}<span>{s.name}</span>{/each}
+            </p>
+          {/if}
+        </article>
+      {/key}
+    {/if}
+
     {#if creating}
       {#key creating}
         <Creator bibleId={id} mode={creating} oncreated={created} oncancel={() => (creating = null)} />
@@ -167,7 +223,7 @@
     </div>
 
     <div class="go">
-      <Button size="lg" disabled={launching} onclick={launch}>
+      <Button loading={launching} size="lg" disabled={launching} onclick={launch}>
         <Icon name="play" size={18} />
         {launching ? "La partie se prépare…" : "Commencer"}
       </Button>
@@ -242,6 +298,49 @@
     font-weight: 600;
     letter-spacing: 0.04em;
     text-decoration: none;
+  }
+  .world {
+    display: flex;
+    gap: var(--lf-space-5);
+    align-items: flex-start;
+    margin: var(--lf-space-2) 0 var(--lf-space-4);
+  }
+  .w-cover {
+    flex: none;
+    width: 140px;
+    aspect-ratio: 3 / 4;
+    border-radius: var(--lf-radius-md);
+    background-size: cover;
+    background-position: center;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  }
+  .w-title {
+    margin: var(--lf-space-2) 0 0;
+    font-family: var(--lf-font-display);
+    font-size: var(--lf-text-xl);
+    text-transform: uppercase;
+  }
+  .w-tagline {
+    margin: 4px 0 0;
+    font-style: italic;
+  }
+  .w-pitch {
+    margin: var(--lf-space-2) 0 0;
+    color: var(--lf-text-dim);
+    font-size: var(--lf-text-sm);
+    line-height: 1.55;
+    max-width: 70ch;
+  }
+  .w-more {
+    display: inline-block;
+    margin-top: var(--lf-space-2);
+    font-size: var(--lf-text-sm);
+    color: var(--lf-accent);
+  }
+  @media (max-width: 600px) {
+    .w-cover {
+      width: 90px;
+    }
   }
   .back :global(svg) {
     transform: scaleX(-1);
@@ -336,6 +435,81 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
+  .portrait {
+    display: flex;
+    flex-direction: column;
+    gap: var(--lf-space-4);
+    padding: var(--lf-space-5);
+    border-radius: var(--lf-radius-lg, 14px);
+    border: 1px solid var(--lf-border);
+    background: var(--lf-surface);
+  }
+  .p-head {
+    display: flex;
+    gap: var(--lf-space-4);
+    align-items: center;
+  }
+  .p-mono {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--lf-text);
+    color: var(--lf-surface);
+    font-family: var(--lf-font-display);
+    font-size: 2rem;
+  }
+  .p-new {
+    font-family: var(--lf-font-label);
+    font-size: var(--lf-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--lf-accent);
+  }
+  .p-name {
+    margin: 2px 0 0;
+    font-family: var(--lf-font-display);
+    font-size: var(--lf-text-2xl, 1.8rem);
+    line-height: 1.05;
+    text-transform: uppercase;
+  }
+  .p-concept {
+    margin: 4px 0 0;
+    font-style: italic;
+    color: var(--lf-text-dim);
+  }
+  .p-sheet {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: var(--lf-space-3) var(--lf-space-5);
+    margin: 0;
+  }
+  .p-sheet dt {
+    font-family: var(--lf-font-label);
+    font-size: var(--lf-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--lf-text-dim);
+  }
+  .p-sheet dd {
+    margin: 2px 0 0;
+    font-size: var(--lf-text-sm);
+    line-height: 1.5;
+  }
+  .p-skills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+  }
+  .p-skills span {
+    font-size: var(--lf-text-xs);
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--lf-border);
+  }
   .create {
     display: flex;
     flex-wrap: wrap;
@@ -364,9 +538,6 @@
   }
   .go {
     margin-top: var(--lf-space-6);
-  }
-  .muted {
-    color: var(--lf-text-dim);
   }
   .msg {
     color: var(--lf-danger);

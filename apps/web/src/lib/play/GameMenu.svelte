@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { fade, fly } from "svelte/transition";
   import Icon, { type IconName } from "../ui/Icon.svelte";
   import { actAudioUrl, getActs, narrateAct, type ActRecord, type CodexEntry } from "../api";
@@ -290,7 +291,7 @@
             <h3>Actes</h3>
             {#if actsError}<p class="error">{actsError}</p>{/if}
             {#if acts === null && !actsError}
-              <p class="empty">Chargement…</p>
+              <Thinking text="Chargement…" />
             {:else if acts}
               {#each acts as act (act.act_index)}
                 <article class="act">

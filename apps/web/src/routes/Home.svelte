@@ -33,7 +33,7 @@
 
 
   const actions: Array<{ icon: IconName; title: string; text: string; href: string }> = [
-    { icon: "play", title: "Nouvelle partie", text: "Choisir un monde et partir.", href: "#/bibliotheque" },
+    { icon: "play", title: "Nouvelle partie", text: "Choisir un monde et partir.", href: "#/parties/nouvelle" },
     { icon: "upload", title: "Importer une bible", text: "Markdown, Notion, PDF, Word.", href: "#/bibliotheque" },
     { icon: "users", title: "Rejoindre une table", text: "Avec un code d'invitation.", href: legacy("/join") },
   ];

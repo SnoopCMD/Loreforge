@@ -297,7 +297,7 @@
         <Button variant="secondary" onclick={() => (reorgOpen = true)}><Icon name="library" size={16} /> Organisation de la bible</Button>
       {/if}
       <Button variant="secondary" href={`#/univers/${id}/jouer`}><Icon name="play" size={16} /> Jouer</Button>
-      <Button onclick={runExtract} disabled={extracting || !codex}>
+      <Button loading={extracting} onclick={runExtract} disabled={extracting || !codex}>
         <Icon name="wand" size={18} /> {extracting ? "Lecture de la bible…" : "Extraire de la bible"}
       </Button>
     </div>

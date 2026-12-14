@@ -33,6 +33,11 @@ export interface RichnessScores {
 export interface RichnessGap {
   axis: Axis;
   description: string;
+  /**
+   * Question reformulée pour UNE session (personnage, fil rouge) par le tri de
+   * pertinence ; absente pour une lacune brute de la bible.
+   */
+  question?: string;
 }
 
 export interface RichnessResult {

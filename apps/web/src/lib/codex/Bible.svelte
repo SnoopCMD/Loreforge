@@ -366,7 +366,7 @@
               {#if status === "dirty"}Modifié{:else if status === "saving"}Enregistrement…{:else if status === "saved"}<Icon name="check" size={14} /> Enregistré dans la bible{:else if status === "error"}Non enregistré{/if}
             </span>
             {#if selected.kind === "section" && selected.content_md.trim()}
-              <Button size="sm" variant="secondary" onclick={analyze} disabled={analyzing || !!analysis}>
+              <Button loading={analyzing} size="sm" variant="secondary" onclick={analyze} disabled={analyzing || !!analysis}>
                 <Icon name="wand" size={14} /> {analyzing ? "Analyse…" : "Analyser"}
               </Button>
             {/if}

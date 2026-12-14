@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { onMount, tick } from "svelte";
   import { fade, fly } from "svelte/transition";
   import {
@@ -213,7 +214,7 @@
         {#if error}<p class="error" role="alert" transition:fade={{ duration: 150 }}>{error}</p>{/if}
 
         {#if !data}
-          <p class="muted">Lecture de la bible…</p>
+          <Thinking text="Lecture de la bible…" />
         {:else}
           {#each data.passages as p, i (p.section_id + (p.heading ?? "") + i)}
             <section class="passage" id="p{i}">
@@ -228,7 +229,7 @@
                 <div class="edit-bar">
                   <span class="hint">Ctrl+S pour enregistrer.</span>
                   <Button size="sm" variant="ghost" onclick={() => (editing = null)} disabled={saving}>Annuler</Button>
-                  <Button size="sm" onclick={() => save(p)} disabled={saving}>{saving ? "Enregistrement…" : "Enregistrer dans la bible"}</Button>
+                  <Button loading={saving} size="sm" onclick={() => save(p)} disabled={saving}>{saving ? "Enregistrement…" : "Enregistrer dans la bible"}</Button>
                 </div>
               {:else}
                 <div class="prose">{@html mdHtml(p.content_md, { baseLevel: 2, idPrefix: `p${i}-h` })}</div>
@@ -253,7 +254,7 @@
               <div class="edit-bar">
                 <span class="grow"></span>
                 {#if data.passages.length}<Button size="sm" variant="ghost" onclick={() => (creating = false)}>Annuler</Button>{/if}
-                <Button size="sm" onclick={create} disabled={saving}>{saving ? "Écriture…" : `Ajouter à « ${sectionTitle(newSection)} »`}</Button>
+                <Button loading={saving} size="sm" onclick={create} disabled={saving}>{saving ? "Écriture…" : `Ajouter à « ${sectionTitle(newSection)} »`}</Button>
               </div>
             </section>
           {:else}

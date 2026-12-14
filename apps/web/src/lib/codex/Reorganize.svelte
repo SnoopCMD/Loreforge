@@ -164,7 +164,7 @@
           {#if backupAt}
             <div class="restore">
               <p>Une réorganisation a été appliquée le {fmtDate(backupAt)}.</p>
-              <Button size="sm" variant="secondary" onclick={restore} disabled={restoring || step === "planning"}>
+              <Button loading={restoring} size="sm" variant="secondary" onclick={restore} disabled={restoring || step === "planning"}>
                 {restoring ? "Restauration…" : "Restaurer l'organisation d'avant"}
               </Button>
             </div>
@@ -225,7 +225,7 @@
       <footer class="foot">
         <Button variant="ghost" onclick={makePlan} disabled={step === "applying"}>Refaire un plan</Button>
         <span class="grow"></span>
-        <Button onclick={apply} disabled={step === "applying" || previewing || !preview?.safe}>
+        <Button loading={step === "applying"} onclick={apply} disabled={step === "applying" || previewing || !preview?.safe}>
           {step === "applying" ? "Réorganisation…" : "Réorganiser la bible"}
         </Button>
       </footer>

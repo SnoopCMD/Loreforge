@@ -895,6 +895,7 @@ export interface CharacterCard {
   sheet: Record<string, unknown> | null;
   is_canon: boolean;
   mine?: boolean;
+  skills?: Array<{ name: string; tier: string; note?: string }>;
 }
 
 export type SessionFormat = "oneshot" | "mini" | "campaign";

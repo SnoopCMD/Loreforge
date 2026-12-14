@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { fly } from "svelte/transition";
   import {
     ApiError,
@@ -189,9 +190,9 @@
 
   {#if mode === "quiz"}
     {#if writing}
-      <p class="wait">Votre personnage s'écrit…</p>
+      <Thinking text="Votre personnage s'écrit…" />
     {:else if !questions}
-      {#if !error}<p class="wait">Les questions se composent à partir de votre univers…</p>{/if}
+      {#if !error}<Thinking text="Les questions se composent à partir de votre univers…" />{/if}
     {:else if q}
       <p class="progress">Étape {step + 1} / {questions.length}</p>
       <h3>{q.question}</h3>
@@ -231,7 +232,7 @@
       </nav>
     {/if}
   {:else if !fields}
-    <p class="wait">La fiche de ce monde se dessine…</p>
+    <Thinking text="La fiche de ce monde se dessine…" />
   {:else}
     <p class="intro">
       {fromBible
@@ -281,7 +282,7 @@
       {/each}
       <div class="actions">
         <Button variant="ghost" onclick={oncancel} disabled={forging !== null}>Annuler</Button>
-        <Button type="submit" disabled={forging !== null}>
+        <Button loading={forging !== null} type="submit" disabled={forging !== null}>
           <Icon name="feather" size={15} />
           {forging === "check" ? "Relecture de la fiche…" : forging === "save" ? "Forge…" : blocking ? "Réessayer" : "Forger"}
         </Button>
@@ -321,7 +322,6 @@
     display: grid;
     place-items: center;
   }
-  .wait,
   .intro,
   .progress {
     margin: 0;

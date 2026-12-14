@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../ui/Thinking.svelte";
   import { onMount, tick } from "svelte";
   import { fade, fly } from "svelte/transition";
   import {
@@ -237,7 +238,7 @@
                 ></textarea>
                 <div class="missing-actions">
                   <button type="button" class="link" onclick={() => (missingOpen = false)} disabled={busy === "integrate"}>Annuler</button>
-                  <Button size="sm" onclick={() => integrate(missing.trim())} disabled={busy === "integrate" || !missing.trim()}>
+                  <Button loading={busy === "integrate"} size="sm" onclick={() => integrate(missing.trim())} disabled={busy === "integrate" || !missing.trim()}>
                     {busy === "integrate" ? "Relecture…" : "Refaire le plan"}
                   </Button>
                 </div>
@@ -262,7 +263,7 @@
         {:else}
           <div class="feed" bind:this={feedEl} aria-live="polite">
             {#if busy === "load"}
-              <p class="empty">Chargement…</p>
+              <Thinking text="Chargement…" />
             {:else if !messages.length && streaming === null}
               <div class="welcome">
                 <p>Par quoi commencer ?</p>
@@ -278,7 +279,7 @@
             {/each}
             {#if streaming !== null}
               <div class="msg assistant">
-                {#if streaming}{@html mdHtml(streaming)}{:else}<p class="thinking">…</p>{/if}
+                {#if streaming}{@html mdHtml(streaming)}{:else}<Thinking text="Votre partenaire réfléchit…" />{/if}
               </div>
             {/if}
           </div>
@@ -306,7 +307,7 @@
                 {/if}
               {/if}
               <span class="grow"></span>
-              <Button size="sm" variant="secondary" onclick={() => integrate()} disabled={!!busy || !messages.length}>
+              <Button loading={busy === "integrate"} size="sm" variant="secondary" onclick={() => integrate()} disabled={!!busy || !messages.length}>
                 <Icon name="wand" size={15} /> {busy === "integrate" ? "Relecture…" : "Intégrer à la bible"}
               </Button>
               <Button size="sm" type="submit" disabled={!!busy || !input.trim()}>

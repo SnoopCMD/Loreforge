@@ -416,7 +416,7 @@
             <Icon name="check" size={17} /> Valider
           </Button>
         {:else}
-          <Button size="md" onclick={() => save()} disabled={!dirty || saving || !draft.name.trim()}>
+          <Button loading={saving} size="md" onclick={() => save()} disabled={!dirty || saving || !draft.name.trim()}>
             {saving ? "Enregistrement…" : dirty ? "Enregistrer" : "Enregistré"}
           </Button>
         {/if}

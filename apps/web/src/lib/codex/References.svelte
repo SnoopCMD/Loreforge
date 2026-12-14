@@ -400,7 +400,7 @@
           <section class="mood">
             <div class="mood-head">
               <h3><Icon name="palette" size={17} /> Ambiance</h3>
-              <Button size="sm" variant={board.analyzed_at ? "ghost" : "primary"} onclick={analyze} disabled={!board.images.length || busy === "analyze"}>
+              <Button loading={busy === "analyze"} size="sm" variant={board.analyzed_at ? "ghost" : "primary"} onclick={analyze} disabled={!board.images.length || busy === "analyze"}>
                 <Icon name="sparkle" size={15} />
                 {busy === "analyze" ? "Lecture du tableau…" : board.analyzed_at ? "Relire" : "Analyser l'ambiance"}
               </Button>

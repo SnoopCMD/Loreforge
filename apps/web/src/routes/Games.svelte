@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Thinking from "../lib/ui/Thinking.svelte";
   import {
     ApiError,
     deleteSession,
@@ -15,6 +16,7 @@
   } from "../lib/api";
   import { relativeTime, SESSION_STATUS } from "../lib/format";
   import { sessionHref } from "../lib/sessions";
+  import { sheetRows } from "../lib/sheet";
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
   import Icon from "../lib/ui/Icon.svelte";
@@ -113,24 +115,7 @@
     }
   }
 
-  const SHEET_LABEL: Record<string, string> = {
-    concept: "Concept",
-    temperament: "Tempérament",
-    ability: "Capacité",
-    weakness: "Faiblesse",
-    hook: "Accroche",
-    peuple: "Peuple",
-    axe_magique: "Axe magique",
-    aire_culturelle: "Aire culturelle",
-    equipement: "Équipement",
-    creature: "Créature",
-    backstory: "Histoire",
-  };
-  const label = (k: string) => SHEET_LABEL[k] ?? k.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
-  const sheetRows = (sheet: Record<string, unknown> | null) =>
-    Object.entries(sheet ?? {})
-      .filter(([, v]) => typeof v === "string" ? v.trim() : v !== null && v !== undefined)
-      .map(([k, v]) => [label(k), typeof v === "string" ? v : JSON.stringify(v)] as const);
+  const rowsOf = (sheet: Record<string, unknown> | null) => sheetRows(sheet).map((r) => [r.label, r.value] as const);
 
   const PROPOSAL: Record<string, { text: string; tone: "live" | "dim" | "accent" }> = {
     pending: { text: "À trancher", tone: "accent" },
@@ -140,7 +125,7 @@
 
   /** Tout ce que l'on sait du personnage, pour l'intégration à la bible. */
   function storyText(s: CharacterStory): string {
-    const sheet = sheetRows(s.character.sheet).map(([k, v]) => `- ${k} : ${v}`).join("\n");
+    const sheet = rowsOf(s.character.sheet).map(([k, v]) => `- ${k} : ${v}`).join("\n");
     const skills = s.character.skills.map((k) => `- ${k.name} (${k.tier})${k.note ? ` : ${k.note}` : ""}`).join("\n");
     const games = s.games
       .filter((g) => g.summary_md?.trim())
@@ -180,7 +165,7 @@
       <Eyebrow text="Jouer" tone="dim" />
       <h1>Parties et personnages</h1>
     </div>
-    <Button href="#/bibliotheque"><Icon name="play" size={16} /> Nouvelle partie</Button>
+    <Button href="#/parties/nouvelle"><Icon name="play" size={16} /> Nouvelle partie</Button>
   </header>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -188,9 +173,9 @@
   <section class="block">
     <h2>En cours</h2>
     {#if sessions === null}
-      <p class="dim">Chargement…</p>
+      <Thinking text="Chargement des parties…" />
     {:else if !ongoing.length}
-      <p class="dim">Aucune partie en cours. <a href="#/bibliotheque">Choisir un monde</a>.</p>
+      <p class="dim">Aucune partie en cours. <a href="#/parties/nouvelle">Choisir un monde</a>.</p>
     {:else}
       <ul class="rows">
         {#each ongoing as s (s.id)}
@@ -215,7 +200,7 @@
     <h2>Personnages</h2>
     <p class="dim">Les personnages créés pour jouer, avec ce qu'ils ont vécu. Ouvrez-en un pour relire son histoire ou le faire entrer dans la bible.</p>
     {#if characters === null}
-      <p class="dim">Chargement…</p>
+      <Thinking text="Les personnages se réveillent…" />
     {:else if !characters.length}
       <p class="dim">Aucun personnage pour l'instant.</p>
     {:else}
@@ -234,10 +219,10 @@
                   {#if storyError}
                     <p class="error">{storyError}</p>
                   {:else if !story}
-                    <p class="dim">Chargement…</p>
+                    <Thinking text="Son histoire se rassemble…" />
                   {:else}
                     <dl class="sheet">
-                      {#each sheetRows(story.character.sheet) as [k, v] (k)}
+                      {#each rowsOf(story.character.sheet) as [k, v] (k)}
                         <dt>{k}</dt>
                         <dd>{v}</dd>
                       {/each}
@@ -292,7 +277,7 @@
                             />
                           {/key}
                         {:else}
-                          <Button onclick={integrate} disabled={planning}>
+                          <Button loading={planning} onclick={integrate} disabled={planning}>
                             <Icon name="feather" size={15} />
                             {planning ? "Lecture de son histoire…" : "Faire entrer dans la bible"}
                           </Button>

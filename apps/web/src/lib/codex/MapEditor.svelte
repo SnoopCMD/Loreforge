@@ -193,7 +193,7 @@
         <Button size="lg" onclick={() => (generating = true)} disabled={busy || !canGenerate}>
           <Icon name="wand" size={18} /> Générer depuis le codex
         </Button>
-        <Button size="lg" variant="secondary" onclick={() => fileInput?.click()} disabled={busy}>
+        <Button loading={!!busy} size="lg" variant="secondary" onclick={() => fileInput?.click()} disabled={busy}>
           <Icon name="upload" size={18} /> {busy ? "Envoi…" : "Importer une image"}
         </Button>
       </div>
@@ -221,7 +221,7 @@
               <Button size="sm" variant="ghost" onclick={() => (generating = true)} disabled={busy || !canGenerate}>
                 <Icon name="wand" size={15} /> Générer
               </Button>
-              <Button size="sm" variant="ghost" onclick={() => fileInput?.click()} disabled={busy}>
+              <Button loading={!!busy} size="sm" variant="ghost" onclick={() => fileInput?.click()} disabled={busy}>
                 <Icon name="image" size={15} /> {busy ? "Envoi…" : "Changer l'image"}
               </Button>
               <Button size="sm" variant="ghost" onclick={() => (confirmRemove = true)} disabled={busy}>

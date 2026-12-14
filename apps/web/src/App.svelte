@@ -12,6 +12,7 @@
   import Launch from "./routes/Launch.svelte";
   import Play from "./routes/Play.svelte";
   import Games from "./routes/Games.svelte";
+  import NewGame from "./routes/NewGame.svelte";
   import DesignSystem from "./routes/DesignSystem.svelte";
 
   // Écrans publics (sans compte) et écrans connectés (dans la coque).
@@ -49,6 +50,8 @@
       <Library />
     {:else if route.path === "/parties"}
       <Games />
+    {:else if route.path === "/parties/nouvelle"}
+      <NewGame />
     {:else if launchId}
       {#key route.path}<Launch id={launchId} opening={openingId} />{/key}
     {:else if universeId}
