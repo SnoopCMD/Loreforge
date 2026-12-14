@@ -224,3 +224,65 @@ export function cleanEdits(raw: unknown): Edit[] | null {
   }
   return out;
 }
+
+// ── Liens internes écrits par l'IA ──
+// Format : [texte](#bible:Section/Intertitre), parties encodées comme le fait
+// l'éditeur. Le modèle écrit les titres en clair ; on les remet au format, on
+// les rattache au titre exact, et un lien vers un endroit inconnu redevient
+// du texte simple (jamais de lien cassé).
+
+const foldTitle = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function headingsOf(md: string): string[] {
+  const out: string[] = [];
+  for (const line of md.split("\n")) {
+    const m = /^(#{3,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (m) out.push(m[2].trim());
+  }
+  return out;
+}
+
+export interface LinkTargets {
+  sections: Map<string, { title: string; headings: Map<string, string> }>;
+}
+
+export function linkTargets(sections: Array<{ title: string; content_md: string; kind?: string }>, extraTitles: string[] = []): LinkTargets {
+  const map: LinkTargets["sections"] = new Map();
+  for (const s of sections) {
+    if (s.kind === "folder") continue;
+    map.set(foldTitle(s.title), { title: s.title, headings: new Map(headingsOf(s.content_md).map((h) => [foldTitle(h), h])) });
+  }
+  for (const t of extraTitles) if (t && !map.has(foldTitle(t))) map.set(foldTitle(t), { title: t, headings: new Map() });
+  return { sections: map };
+}
+
+const decode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+/** Remet au format les liens #bible: d'un texte ; un lien sans cible connue devient du texte. */
+export function normalizeLinks(text: string, targets: LinkTargets): string {
+  return text.replace(/\[([^\]\n]+)\]\(#bible:([^)\n]*)\)/g, (_all, label: string, raw: string) => {
+    const [s, ...rest] = decode(raw.trim()).split("/");
+    const h = rest.join("/");
+    const sec = targets.sections.get(foldTitle(s));
+    if (!sec) return label;
+    if (!h) return `[${label}](#bible:${encodeURIComponent(sec.title)})`;
+    const head = sec.headings.get(foldTitle(h));
+    // Intertitre inconnu : le lien vise la section entière plutôt que de casser.
+    return head
+      ? `[${label}](#bible:${encodeURIComponent(sec.title)}/${encodeURIComponent(head)})`
+      : `[${label}](#bible:${encodeURIComponent(sec.title)})`;
+  });
+}

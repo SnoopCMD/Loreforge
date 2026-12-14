@@ -6,7 +6,7 @@
 // et que l'auteur relit avant toute écriture.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { cleanEdits, type Edit } from "./edits";
+import { cleanEdits, linkTargets, normalizeLinks, type Edit } from "./edits";
 import type { SectionRow } from "./sections";
 import type { EntryRow } from "../codex/db";
 import { cleanEntryEdits, describeEntries, ENTRY_RULES, type EntryEdit } from "./entry-edits";
@@ -173,7 +173,14 @@ const EDIT_RULES = `FORMAT DES MODIFICATIONS — tu ne réécris jamais une sect
   Factions, Géographie…), ses sous-parties en « #### ». Ce qui la concerne va
   dans son bloc ; une entité nouvelle reçoit un nouveau bloc « ### Nom ».
 - Une note ouverte (« À développer : … », « Piste : … », « à trancher ») que
-  l'information comble est remplacée par ce qu'elle réclamait.`;
+  l'information comble est remplacée par ce qu'elle réclamait.
+- LIENS INTERNES : quand le texte renvoie à un autre endroit de la bible
+  (« voir … », une entité qui a son bloc ailleurs, une notion expliquée dans
+  une autre section), fais-en un lien : [texte](#bible:Titre de section) ou
+  [texte](#bible:Titre de section/Intertitre), titres écrits en clair et
+  exactement comme dans la bible. Un lien par notion et par passage, à sa
+  première mention ; jamais vers le passage où l'on se trouve. Garde les liens
+  déjà présents tels quels.`;
 
 function clamp(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max)}\n[…]`;
@@ -405,11 +412,17 @@ export function parseEditPlan(payload: unknown, sections: SectionRow[]): EditPla
   const raw = payload as { summary?: unknown; findings?: unknown };
   if (!Array.isArray(raw.findings)) return null;
   const ids = new Set(sections.filter((s) => s.kind !== "folder").map((s) => s.id));
+  const targets = linkTargets(
+    sections,
+    raw.findings.flatMap((f) => ((f as { edits?: Array<{ new_title?: unknown }> })?.edits ?? []).map((e) => (typeof e?.new_title === "string" ? e.new_title : ""))),
+  );
   const kinds = new Set(["integration", "doublon", "contradiction", "flou", "renvoi", "forme", "fiche"]);
   const findings: Finding[] = [];
   for (const item of raw.findings.slice(0, 20)) {
     const f = (item ?? {}) as Record<string, unknown>;
-    const edits = (cleanEdits(f.edits) ?? []).filter((e) => e.op === "new_section" || ids.has(e.section_id));
+    const edits = (cleanEdits(f.edits) ?? [])
+      .filter((e) => e.op === "new_section" || ids.has(e.section_id))
+      .map((e) => ({ ...e, text: normalizeLinks(e.text, targets) }));
     const title = typeof f.title === "string" ? f.title.trim().slice(0, 160) : "";
     if (!title) continue;
     findings.push({

@@ -376,3 +376,35 @@ characters.post("/validate", async (c) => {
     return c.json({ error: "validate_failed" }, 502);
   }
 });
+
+// GET /api/characters/:id/story — l'histoire d'un personnage joué : sa fiche,
+// ses parties (résumés) et ce qu'elles ont proposé au canon, avec leur sort.
+// Sert à le retrouver et à le faire entrer dans la bible (R5).
+characters.get("/:id/story", async (c) => {
+  const row = await c.env.DB.prepare(`SELECT * FROM characters WHERE id = ?`)
+    .bind(c.req.param("id"))
+    .first<CharacterRow>();
+  if (!row) return c.json({ error: "not_found" }, 404);
+  const user = c.get("user");
+  const bible = await findPlayableBible(c.env.DB, row.bible_id, user.id);
+  if (!bible) return c.json({ error: "not_found" }, 404);
+  const { results: games } = await c.env.DB.prepare(
+    `SELECT id, format, status, mode, summary_md, created_at, finished_at
+     FROM game_sessions WHERE character_id = ? ORDER BY created_at`,
+  )
+    .bind(row.id)
+    .all<{ id: string; format: string; status: string; mode: string; summary_md: string | null; created_at: number; finished_at: number | null }>();
+  const { results: proposals } = await c.env.DB.prepare(
+    `SELECT p.id, p.session_id, p.status, p.source, p.content_md, p.created_at
+     FROM canon_proposals p JOIN game_sessions g ON g.id = p.session_id
+     WHERE g.character_id = ? ORDER BY p.created_at`,
+  )
+    .bind(row.id)
+    .all<{ id: string; session_id: string; status: string; source: string; content_md: string; created_at: number }>();
+  return c.json({
+    character: toPublic(row, user.id),
+    bible: { id: bible.id, title: bible.title, owner: bible.user_id === user.id },
+    games,
+    proposals,
+  });
+});

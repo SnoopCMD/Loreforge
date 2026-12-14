@@ -2,6 +2,7 @@
   import { listBibles, listSessions, type BibleCard, type SessionCard } from "../lib/api";
   import { greeting, relativeTime, SESSION_STATUS } from "../lib/format";
   import { legacy } from "../lib/router.svelte";
+  import { sessionHref } from "../lib/sessions";
   import { auth, displayName } from "../lib/session.svelte";
   import Button from "../lib/ui/Button.svelte";
   import CoverArt from "../lib/ui/CoverArt.svelte";
@@ -30,15 +31,6 @@
   const ongoing = $derived(sessions?.find((s) => s.status !== "finished") ?? null);
   const recentSessions = $derived((sessions ?? []).filter((s) => s.id !== ongoing?.id).slice(0, 5));
 
-  function sessionHref(s: SessionCard): string {
-    // Parties solo : le nouvel écran de scène. Les tables restent dans
-    // l'interface actuelle (lobby, invitations, tour simultané).
-    if (s.mode !== "table") return `#/partie/${s.id}`;
-    if (s.status === "lobby") return legacy(`/session/${s.id}/lobby`);
-    if (s.status === "setup") return legacy(`/session/${s.id}/setup`);
-    if (s.status === "finished") return legacy(`/session/${s.id}/end`);
-    return legacy(`/session/${s.id}`);
-  }
 
   const actions: Array<{ icon: IconName; title: string; text: string; href: string }> = [
     { icon: "play", title: "Nouvelle partie", text: "Choisir un monde et partir.", href: "#/bibliotheque" },
@@ -132,7 +124,10 @@
 
   {#if recentSessions.length > 0}
     <section class="block">
-      <div class="block-head"><h2>Parties récentes</h2></div>
+      <div class="block-head">
+        <h2>Parties récentes</h2>
+        <a class="more" href="#/parties">Toutes les parties et personnages <Icon name="arrow" size={16} /></a>
+      </div>
       <ul class="sessions">
         {#each recentSessions as s (s.id)}
           <li>

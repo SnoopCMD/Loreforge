@@ -11,6 +11,7 @@
   import Codex from "./routes/Codex.svelte";
   import Launch from "./routes/Launch.svelte";
   import Play from "./routes/Play.svelte";
+  import Games from "./routes/Games.svelte";
   import DesignSystem from "./routes/DesignSystem.svelte";
 
   // Écrans publics (sans compte) et écrans connectés (dans la coque).
@@ -46,6 +47,8 @@
   <AppShell>
     {#if route.path === "/bibliotheque"}
       <Library />
+    {:else if route.path === "/parties"}
+      <Games />
     {:else if launchId}
       {#key route.path}<Launch id={launchId} opening={openingId} />{/key}
     {:else if universeId}

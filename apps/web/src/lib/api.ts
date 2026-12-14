@@ -894,6 +894,15 @@ export interface CharacterCard {
 
 export type SessionFormat = "oneshot" | "mini" | "campaign";
 
+export interface CharacterStory {
+  character: CharacterCard & { bible_id: string; skills: Array<{ name: string; tier: string; note?: string }>; origin: string; created_at: number };
+  bible: { id: string; title: string; owner: boolean };
+  games: Array<{ id: string; format: string; status: string; mode: string; summary_md: string | null; created_at: number; finished_at: number | null }>;
+  proposals: Array<{ id: string; session_id: string; status: string; source: string; content_md: string; created_at: number }>;
+}
+export const getCharacterStory = (id: string) => request<CharacterStory>(`/characters/${id}/story`);
+export const deleteSession = (id: string) => request<{ ok: true }>(`/sessions/${id}`, { method: "DELETE" });
+
 export const listCharacters = async (bibleId: string) =>
   (await request<{ characters: CharacterCard[] }>(`/characters?bible_id=${encodeURIComponent(bibleId)}`)).characters;
 

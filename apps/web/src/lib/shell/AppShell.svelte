@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { go, legacy, route } from "../router.svelte";
+  import { go, route } from "../router.svelte";
   import { auth, displayName, signOut } from "../session.svelte";
   import Icon, { type IconName } from "../ui/Icon.svelte";
   import Logo from "../ui/Logo.svelte";
@@ -19,7 +19,7 @@
   const items: NavItem[] = [
     { label: "Accueil", icon: "home", path: "/" },
     { label: "Bibliothèque", icon: "library", path: "/bibliotheque" },
-    { label: "Jouer", icon: "play", href: legacy("/play") },
+    { label: "Jouer", icon: "play", path: "/parties" },
   ];
 
   const initial = $derived(auth.user ? displayName(auth.user).charAt(0) : "·");

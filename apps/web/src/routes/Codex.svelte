@@ -33,7 +33,6 @@
   import TimelineView from "../lib/codex/Timeline.svelte";
   import { findDupes } from "../lib/codex/dupes";
   import { KIND_LOOK } from "../lib/codex/kinds";
-  import { legacy } from "../lib/router.svelte";
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
   import Icon from "../lib/ui/Icon.svelte";
@@ -293,7 +292,7 @@
     {/if}
     <div class="head-actions">
       <Button variant="secondary" onclick={() => (writingOpen = {})}><Icon name="feather" size={16} /> Session d'écriture</Button>
-      <Button variant="secondary" href={legacy(`/bible/${id}`)}>Sections et analyse</Button>
+      <Button variant="secondary" onclick={() => setView("bible")}>Sections et analyse</Button>
       {#if reorg?.backup_at && !reorg.needed}
         <Button variant="secondary" onclick={() => (reorgOpen = true)}><Icon name="library" size={16} /> Organisation de la bible</Button>
       {/if}

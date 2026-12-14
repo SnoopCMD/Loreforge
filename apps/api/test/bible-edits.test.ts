@@ -4,7 +4,7 @@
 
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { applyEdit, applyEdits, locate } from "../src/bibles/edits";
+import { applyEdit, applyEdits, linkTargets, locate, normalizeLinks } from "../src/bibles/edits";
 import type { SectionRow } from "../src/bibles/sections";
 import { assertAnthropicMockConsumed, installAnthropicMock, lastAnthropicPrompt, mockAnthropicText } from "./anthropic-mock";
 
@@ -315,5 +315,20 @@ describe("POST /writing/:wid/plan", () => {
     expect(plan.findings[0].edits[0].op).toBe("append");
     const ok = await api(cookie, `/bibles/${bibleId}/edits/apply`, "POST", { edits: plan.findings[0].edits });
     expect(ok.status).toBe(200);
+  });
+});
+
+describe("normalizeLinks", () => {
+  const t = linkTargets([
+    { title: "Peuples & créatures", content_md: "### Vampires\n\nIls ne se cachent pas." },
+    { title: "Géographie & lieux", content_md: "### La Pennsylvanie\n\nTexte." },
+  ]);
+  it("remet au format, rattache au titre exact et défait les liens sans cible", () => {
+    expect(normalizeLinks("voir [Vampires](#bible:peuples & creatures/vampires)", t)).toBe(
+      "voir [Vampires](#bible:Peuples%20%26%20cr%C3%A9atures/Vampires)",
+    );
+    expect(normalizeLinks("[déjà](#bible:Peuples%20%26%20cr%C3%A9atures)", t)).toBe("[déjà](#bible:Peuples%20%26%20cr%C3%A9atures)");
+    expect(normalizeLinks("[loups](#bible:Peuples & créatures/Loups-garous)", t)).toBe("[loups](#bible:Peuples%20%26%20cr%C3%A9atures)");
+    expect(normalizeLinks("[ailleurs](#bible:Section fantôme)", t)).toBe("ailleurs");
   });
 });
