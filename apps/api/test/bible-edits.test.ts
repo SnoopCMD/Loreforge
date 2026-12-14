@@ -2,7 +2,7 @@
 // d'ajouter en fin de section, relire pour trouver doublons et contradictions,
 // toujours avec un aperçu vérifié et une application tout-ou-rien.
 
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { applyEdit, applyEdits, locate } from "../src/bibles/edits";
 import type { SectionRow } from "../src/bibles/sections";
@@ -277,5 +277,43 @@ describe("POST /edits/fix", () => {
     const plan = (await res.json()) as { findings: Array<{ edits: unknown[]; entry_updates: Array<{ entry_name: string; is_new: boolean }> }> };
     expect(plan.findings[0].edits).toHaveLength(1);
     expect(plan.findings[0].entry_updates.map((u) => [u.entry_name, u.is_new])).toEqual([["Auk", false]]);
+  });
+});
+
+describe("POST /writing/:wid/plan", () => {
+  it("transmet la précision de l'auteur et garde un ajout dont le repère est introuvable", async () => {
+    const cookie = await login("edits-writing@example.com");
+    const bibleId = ((await (
+      await api(cookie, "/bibles", "POST", { markdown: `# W\n\n## Personnages\n\n${TEXT}` })
+    ).json()) as { id: string }).id;
+    const wid = ((await (await api(cookie, `/bibles/${bibleId}/writing`, "POST", {})).json()) as { session: { id: string } }).session.id;
+    await env.DB.prepare(`INSERT INTO writing_messages (id, writing_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)`)
+      .bind(crypto.randomUUID(), wid, "Auk a une sœur jumelle.", Date.now())
+      .run();
+    const perso = ((await (await api(cookie, `/bibles/${bibleId}/sections`)).json()) as { sections: Array<{ id: string; title: string }> }).sections.find(
+      (s) => s.title === "Personnages",
+    )!;
+    mockAnthropicText(
+      JSON.stringify({
+        summary: "Une sœur.",
+        findings: [
+          {
+            kind: "integration",
+            title: "La sœur d'Auk",
+            explanation: "",
+            edits: [{ section_id: perso.id, op: "insert_after", find: "un passage cité de travers", text: "Auk a une sœur jumelle.", reason: "", new_title: "" }],
+            entry_updates: [],
+          },
+        ],
+      }),
+    );
+    const res = await api(cookie, `/bibles/${bibleId}/writing/${wid}/plan`, "POST", { instruction: "Ajouter aussi son origine." });
+    expect(res.status).toBe(200);
+    expect(lastAnthropicPrompt()).toContain("Ajouter aussi son origine.");
+    const plan = (await res.json()) as { dropped: number; findings: Array<{ edits: Array<{ op: string; preview: { added: string } }> }> };
+    expect(plan.dropped).toBe(0);
+    expect(plan.findings[0].edits[0].op).toBe("append");
+    const ok = await api(cookie, `/bibles/${bibleId}/edits/apply`, "POST", { edits: plan.findings[0].edits });
+    expect(ok.status).toBe(200);
   });
 });

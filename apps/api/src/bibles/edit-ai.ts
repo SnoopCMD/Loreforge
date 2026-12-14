@@ -203,7 +203,13 @@ l'information est déjà entièrement dans la bible, renvoie une liste vide et
 dis-le dans "summary".`;
 }
 
-export function buildWritingPrompt(title: string, sections: SectionRow[], transcript: string, entries: EntryRow[] = []): string {
+export function buildWritingPrompt(
+  title: string,
+  sections: SectionRow[],
+  transcript: string,
+  entries: EntryRow[] = [],
+  instruction = "",
+): string {
   return `Tu tiens la bible de l'univers « ${title} ». L'auteur vient d'avoir une
 session d'écriture avec son partenaire. Tire-en ce qui doit rejoindre la bible.
 
@@ -217,9 +223,30 @@ ${describeBible(sections, transcript)}
 
 ${describeEntries(entries, transcript)}
 
-N'intègre que ce que l'AUTEUR a établi ou validé ; ce qui reste une question
-ouverte ou une suggestion qu'il n'a pas reprise reste de côté.
+CE QUI DOIT REJOINDRE LA BIBLE — sois exhaustif, rien d'établi ne doit se perdre :
+- Chaque réponse de l'AUTEUR est une décision, même courte, même si le
+  partenaire enchaîne ensuite sur une autre question : noms, liens, caractère,
+  origine, histoire, événements, dates et âges, motivations, règles.
+- Les passages rédigés par le PARTENAIRE (souvent en citation « > ») que
+  l'auteur a validés ou corrigés sont le texte à reprendre : prends la DERNIÈRE
+  version de chaque passage, corrigée par ce que l'auteur a dit ensuite (une
+  correction de l'auteur l'emporte toujours sur la proposition du partenaire).
+- Ce qui reste de côté : les questions encore sans réponse et les suggestions
+  du partenaire que l'auteur n'a pas reprises. Une question ouverte importante
+  peut être notée comme « piste » si la bible a un endroit pour ça.
+- Remplace ce que la session rend faux ou dépassé (ex. un rôle « fixe » devenu
+  interchangeable, un statut « concept » devenu développé) au lieu d'ajouter
+  à côté.
+- Une entité développée a son bloc « ### Nom » : complète-le avec des
+  sous-parties si elles manquent (caractère, origine, histoire…), plutôt que
+  d'éparpiller l'information.
+- Mets aussi à jour la ou les fiches concernées (rôle, motivation, voix,
+  secret, résumé…) : une session qui développe une entité change presque
+  toujours sa fiche.
 
+Avant de répondre, relis la session réplique par réplique et vérifie que
+chaque décision de l'auteur est couverte par une modification.
+${instruction ? `\nL'AUTEUR A RELU UN PREMIER PLAN ET PRÉCISE — cela fait foi :\n${instruction}\n` : ""}
 ${EDIT_RULES}
 
 ${ENTRY_RULES}

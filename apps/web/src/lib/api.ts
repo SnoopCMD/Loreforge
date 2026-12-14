@@ -420,8 +420,8 @@ export interface EditPlan {
 }
 export const planIntegration = (bibleId: string, text: string, origin?: string) =>
   request<EditPlan>(`/bibles/${bibleId}/edits/integrate`, json("POST", { text, origin }));
-export const planWriting = (bibleId: string, id: string) =>
-  request<EditPlan>(`/bibles/${bibleId}/writing/${id}/plan`, json("POST", {}));
+export const planWriting = (bibleId: string, id: string, instruction = "") =>
+  request<EditPlan>(`/bibles/${bibleId}/writing/${id}/plan`, json("POST", { instruction }));
 export const analyzeSection = (bibleId: string, sectionId: string) =>
   request<EditPlan>(`/bibles/${bibleId}/edits/analyze`, json("POST", { section_id: sectionId }));
 /** Correction d'un constat resté sans modification, avec la décision éventuelle de l'auteur. */

@@ -160,13 +160,19 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void send(e);
   }
 
-  async function integrate() {
+  // « Il manque quelque chose » : l'auteur dit ce que le plan a oublié,
+  // et le plan est refait en en tenant compte.
+  let missing = $state("");
+  let missingOpen = $state(false);
+
+  async function integrate(instruction = "") {
     if (!currentId || !messages.length) return;
     const id = currentId;
     busy = "integrate";
     error = null;
     try {
-      plan = await planWriting(bibleId, id);
+      plan = await planWriting(bibleId, id, instruction);
+      missingOpen = false;
     } catch (err) {
       fail(err, "La relecture de la session a échoué.");
     } finally {
@@ -221,6 +227,25 @@
               <h3>Ce qui rejoindrait la bible</h3>
               <p class="hint">Chaque modification est montrée à sa place. Rien n'est écrit avant « Appliquer ».</p>
             </div>
+            <div class="missing">
+              {#if missingOpen}
+                <textarea
+                  rows="3"
+                  bind:value={missing}
+                  placeholder="Ce que le plan a oublié (ex. « leur origine : le père, la journée où elles le tuent ; leurs caractères ; mettre à jour la fiche des Jumelles »)."
+                  aria-label="Ce qui manque"
+                ></textarea>
+                <div class="missing-actions">
+                  <button type="button" class="link" onclick={() => (missingOpen = false)} disabled={busy === "integrate"}>Annuler</button>
+                  <Button size="sm" onclick={() => integrate(missing.trim())} disabled={busy === "integrate" || !missing.trim()}>
+                    {busy === "integrate" ? "Relecture…" : "Refaire le plan"}
+                  </Button>
+                </div>
+              {:else}
+                <button type="button" class="link" onclick={() => (missingOpen = true)}>Il manque quelque chose ?</button>
+              {/if}
+            </div>
+            {#key plan}
             <EditReview
               {bibleId}
               {plan}
@@ -232,6 +257,7 @@
                 onapplied?.();
               }}
             />
+            {/key}
           </div>
         {:else}
           <div class="feed" bind:this={feedEl} aria-live="polite">
@@ -280,7 +306,7 @@
                 {/if}
               {/if}
               <span class="grow"></span>
-              <Button size="sm" variant="secondary" onclick={integrate} disabled={!!busy || !messages.length}>
+              <Button size="sm" variant="secondary" onclick={() => integrate()} disabled={!!busy || !messages.length}>
                 <Icon name="wand" size={15} /> {busy === "integrate" ? "Relecture…" : "Intégrer à la bible"}
               </Button>
               <Button size="sm" type="submit" disabled={!!busy || !input.trim()}>
@@ -535,6 +561,29 @@
     align-content: start;
     gap: var(--lf-space-3);
     padding: var(--lf-space-4) var(--lf-space-6, 32px);
+  }
+  .missing {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--lf-space-2);
+  }
+  .missing textarea {
+    width: 100%;
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    padding: var(--lf-space-2);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface);
+    color: inherit;
+    resize: vertical;
+  }
+  .missing-actions {
+    display: flex;
+    align-self: flex-end;
+    align-items: center;
+    gap: var(--lf-space-3);
   }
   .review-head h3 {
     margin: 0;

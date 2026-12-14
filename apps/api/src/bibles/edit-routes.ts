@@ -62,10 +62,23 @@ export interface CheckedEdit extends Edit {
 export function checkPlan(sections: SectionRow[], plan: EditPlan, entries: EntryRow[] = []) {
   const titles = new Map(sections.map((s) => [s.id, s.title]));
   const all = plan.findings.flatMap((f, fi) => f.edits.map((e) => ({ fi, e })));
-  const { results } = applyEdits(
+  let { results } = applyEdits(
     sections,
     all.map((x) => x.e),
   );
+  // Un ajout dont le repère est introuvable (cité de travers) n'est pas
+  // perdu : il va en fin de la section visée, où l'auteur le voit et le déplace.
+  const lost = results.map((r, k) => (!r.ok && all[k].e.op === "insert_after" && sections.some((x) => x.id === all[k].e.section_id) ? k : -1)).filter((k) => k >= 0);
+  if (lost.length) {
+    for (const k of lost) {
+      const e = all[k].e;
+      all[k] = { ...all[k], e: { ...e, op: "append", find: "", reason: `${e.reason ? `${e.reason} ` : ""}(repère introuvable : placé en fin de section)` } };
+    }
+    results = applyEdits(
+      sections,
+      all.map((x) => x.e),
+    ).results;
+  }
   let dropped = 0;
   const findings = plan.findings.map((f) => ({
     ...f,
@@ -169,7 +182,9 @@ bibleEdits.post("/:id/writing/:wid/plan", async (c) => {
     .slice(-40)
     .map((m) => `${m.role === "user" ? "AUTEUR" : "PARTENAIRE"} : ${m.content}`)
     .join("\n\n");
-  return plan(c, (sections, entries) => buildWritingPrompt(bible.title, sections, transcript, entries));
+  const body = (await c.req.json().catch(() => null)) as { instruction?: unknown } | null;
+  const instruction = typeof body?.instruction === "string" ? body.instruction.trim().slice(0, 2000) : "";
+  return plan(c, (sections, entries) => buildWritingPrompt(bible.title, sections, transcript, entries, instruction));
 });
 
 // GET /:id/timeline — la frise, lue dans la section chronologique.
