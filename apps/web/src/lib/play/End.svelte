@@ -4,7 +4,12 @@
   import Eyebrow from "../ui/Eyebrow.svelte";
 
   // Fin de partie : le résumé écrit par le MJ.
-  let { title, summary, bibleId }: { title: string; summary: string | null; bibleId: string | null } = $props();
+  let {
+    title,
+    summary,
+    bibleId,
+    sessionId,
+  }: { title: string; summary: string | null; bibleId: string | null; sessionId: string } = $props();
 
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const inline = (s: string) =>
@@ -45,6 +50,7 @@
       {#if summary}{@html html(summary)}{:else}<p>Le résumé de cette partie n'est pas disponible.</p>{/if}
     </div>
     <div class="row">
+      <Button variant="secondary" href={`#/partie/${sessionId}/livre`}>Le livre de la partie</Button>
       {#if bibleId}<Button variant="ghost" href={`#/univers/${bibleId}/jouer`}>Rejouer dans cet univers</Button>{/if}
       <Button href="#/">Retour à l'accueil</Button>
     </div>

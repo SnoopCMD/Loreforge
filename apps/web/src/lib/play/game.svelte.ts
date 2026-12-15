@@ -3,6 +3,7 @@
 
 import {
   ApiError,
+  cutChapter,
   finishSession,
   getCodex,
   getSessionPalette,
@@ -45,6 +46,10 @@ export class Game {
   live = $state("");
   busy = $state(false);
   closingAct = $state(false);
+  /** Le MJ vient de marquer une rupture de scène : bon moment pour clore un chapitre. */
+  sceneBreak = $state(false);
+  /** Retour du dernier « Clore le chapitre » (succès ou refus). */
+  chapterNote = $state<{ ok: boolean; text: string } | null>(null);
   error = $state<string | null>(null);
   /** Dernière action envoyée, pour la rejouer après une coupure. */
   lastAction = $state<string | null>(null);
@@ -216,11 +221,29 @@ export class Game {
     }
   }
 
+  /** Clôt un chapitre du livre avec tout ce qui a été joué depuis le précédent. */
+  async closeChapter(): Promise<void> {
+    this.sceneBreak = false;
+    try {
+      const book = await cutChapter(this.id);
+      const last = book.chapters.at(-1);
+      const named = last && last.title !== `Chapitre ${book.chapters.length}`;
+      this.chapterNote = { ok: true, text: `Chapitre ${book.chapters.length} clos${named ? ` : « ${last.title} »` : ""}. Titre et texte se règlent dans le livre.` };
+    } catch (err) {
+      this.chapterNote = {
+        ok: false,
+        text: err instanceof ApiError && err.code === "invalid_cut" ? "Rien de nouveau depuis le dernier chapitre." : err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
   private async run(path: string, body: unknown, playerText: string | null): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     this.error = null;
     this.live = "";
+    this.sceneBreak = false;
+    this.chapterNote = null;
     this.lastAction = playerText;
     const sent = (body as { talk?: { with: string[]; phase: TalkPhase } }).talk;
     const talk = sent && sent.phase !== "close" ? sent.with : null;
@@ -262,6 +285,9 @@ export class Game {
         },
         journal: (j: Journal) => {
           this.journal = j;
+        },
+        scene_break: () => {
+          this.sceneBreak = true;
         },
         act_closing: () => {
           this.closingAct = true;

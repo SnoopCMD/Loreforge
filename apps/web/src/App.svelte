@@ -13,6 +13,7 @@
   import Launch from "./routes/Launch.svelte";
   import Play from "./routes/Play.svelte";
   import Games from "./routes/Games.svelte";
+  import Book from "./routes/Book.svelte";
   import NewGame from "./routes/NewGame.svelte";
   import DesignSystem from "./routes/DesignSystem.svelte";
 
@@ -27,6 +28,8 @@
   const launchId = $derived(launchMatch?.[1] ?? null);
   const openingId = $derived(launchMatch?.[2] ?? null);
   const playId = $derived(route.path.match(/^\/partie\/([^/]+)$/)?.[1] ?? null);
+  // #/partie/:id/livre → le livre de la partie (chapitres romancés).
+  const bookId = $derived(route.path.match(/^\/partie\/([^/]+)\/livre$/)?.[1] ?? null);
 
   void refreshUser();
 
@@ -54,6 +57,8 @@
       <Games />
     {:else if route.path === "/parties/nouvelle"}
       <NewGame />
+    {:else if bookId}
+      {#key bookId}<Book id={bookId} />{/key}
     {:else if launchId}
       {#key route.path}<Launch id={launchId} opening={openingId} />{/key}
     {:else if universeId}

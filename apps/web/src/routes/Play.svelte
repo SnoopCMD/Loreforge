@@ -54,7 +54,7 @@
   {:else if status === "setup"}
     <Setup {game} {title} />
   {:else if status === "finished"}
-    <End {title} {summary} bibleId={game.state.bible_id} />
+    <End {title} {summary} bibleId={game.state.bible_id} sessionId={id} />
   {:else}
     <Scene {game} {title} onfinish={finish} />
   {/if}

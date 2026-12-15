@@ -288,6 +288,10 @@
       {:else}
         <div class="chronicles">
           <div class="acts">
+            <a class="book-link" href={`#/partie/${game.id}/livre`}>
+              <Icon name="book" size={18} />
+              <span><strong>Le livre de la partie</strong><small>Les chapitres romancés, à lire et à écrire</small></span>
+            </a>
             <h3>Actes</h3>
             {#if actsError}<p class="error">{actsError}</p>{/if}
             {#if acts === null && !actsError}
@@ -799,6 +803,26 @@
   }
 
   /* ── Chroniques ── */
+  .book-link {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-3);
+    margin-bottom: var(--lf-space-5);
+    padding: var(--lf-space-3) var(--lf-space-4);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    color: inherit;
+    text-decoration: none;
+  }
+  .book-link:hover {
+    border-color: var(--lf-accent);
+  }
+  .book-link span {
+    display: grid;
+  }
+  .book-link small {
+    color: var(--lf-text-dim);
+  }
   .chronicles {
     display: grid;
     grid-template-columns: 1fr minmax(240px, 320px);

@@ -121,6 +121,10 @@ import {
   gapQuestion,
   turnCharacters,
   NARRATED_ACT_MESSAGE,
+  buildChapterMessage,
+  buildChapterPlanMessage,
+  CHAPTER_PLAN_SCHEMA,
+  type BookEntry,
   RELANCE_MESSAGE,
   selectSetupGaps,
   SUMMARY_MESSAGE,
@@ -130,6 +134,13 @@ import {
   type SubmittedAction,
 } from "./prompt";
 import { canonizeGapAnswers, type GapAnswer } from "../richness/suggest";
+import {
+  cleanTitle,
+  MAX_CHAPTER_TOKENS,
+  normalizePlan,
+  tailOf,
+  type ChapterRow,
+} from "./book";
 import {
   applyRollAudit,
   buildRollAuditMessage,
@@ -491,6 +502,8 @@ export class GameSession extends DurableObject<Env> {
 
   /** Récits d'acte en cours, par index — deux onglets ouverts, un seul appel. */
   private narrateInFlight = new Map<number, Promise<Response>>();
+  /** Chapitres en cours d'écriture : un seul flux par chapitre. */
+  private chapterInFlight = new Set<number>();
 
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
@@ -545,6 +558,27 @@ export class GameSession extends DurableObject<Env> {
       }
       if (request.method === "POST" && path === "/act/narrate") {
         return await this.narrateAct(meta, new URL(request.url));
+      }
+      if (request.method === "GET" && path === "/book") {
+        return await this.book(meta);
+      }
+      if (request.method === "GET" && path === "/book/transcript") {
+        return await this.bookTranscript(new URL(request.url));
+      }
+      if (request.method === "POST" && path === "/book/cut") {
+        return await this.cutChapter(meta, await readJson(request));
+      }
+      if (request.method === "PUT" && path === "/book/cuts") {
+        return await this.recutChapters(meta, await readJson(request));
+      }
+      if (request.method === "PATCH" && path === "/book/chapter") {
+        return await this.editChapter(meta, new URL(request.url), await readJson(request));
+      }
+      if (request.method === "POST" && path === "/book/write") {
+        return await this.writeChapter(meta, new URL(request.url));
+      }
+      if (request.method === "POST" && path === "/book/propose") {
+        return await this.proposeChapters(meta);
       }
       if (request.method === "GET" && path === "/act/audio") {
         return await this.actAudio(meta, new URL(request.url));
@@ -3374,6 +3408,373 @@ export class GameSession extends DurableObject<Env> {
       console.error(`[game-session] cache lore ${meta.sessionId} :`, err);
     }
     return json(fiche);
+  }
+
+  // ── Livre de la partie (chapitres romancés) ───────────────────────────
+  //
+  // Le chapitre est éditorial, l'acte est technique : on découpe le récit
+  // où l'histoire le demande, et on peut le redécouper après coup sans
+  // toucher à la mémoire du MJ. Les tours d'origine (jamais purgés) font foi.
+
+  private async chapterRows(meta: SessionMeta): Promise<ChapterRow[]> {
+    const { results } = await this.env.DB.prepare(
+      `SELECT chapter_index, title, turn_start, turn_end, text_md, written_at
+       FROM session_chapters WHERE session_id = ? ORDER BY chapter_index`,
+    )
+      .bind(meta.sessionId)
+      .all<ChapterRow>();
+    return results;
+  }
+
+  private async storedTurnCount(): Promise<number> {
+    return (await this.ctx.storage.get<number>("turn_count_stored")) ?? 0;
+  }
+
+  /** Entrées de l'historique, numérotées, telles que le livre les relit. */
+  private async bookEntries(range?: {
+    start: number;
+    end: number;
+  }): Promise<BookEntry[]> {
+    const map = await this.ctx.storage.list<StoredTurn>({
+      prefix: "turn:",
+      ...(range
+        ? { start: turnKey(range.start), end: turnKey(range.end) }
+        : {}),
+    });
+    const entries: BookEntry[] = [];
+    for (const [key, turn] of map) {
+      const text = stripGmTags(
+        turn.role === "assistant" ? (turn.model_text ?? turn.text) : turn.text,
+      ).trim();
+      if (!text) continue;
+      entries.push({
+        index: Number(key.slice("turn:".length)),
+        role: turn.role,
+        text,
+      });
+    }
+    return entries;
+  }
+
+  private async book(meta: SessionMeta): Promise<Response> {
+    const chapters = await this.chapterRows(meta);
+    const total = await this.storedTurnCount();
+    const openStart = chapters.at(-1)?.turn_end ?? 0;
+    return json({ chapters, total, open_start: openStart });
+  }
+
+  private async bookTranscript(url: URL): Promise<Response> {
+    const total = await this.storedTurnCount();
+    const start = Math.max(0, Number(url.searchParams.get("start") ?? 0) || 0);
+    const endParam = url.searchParams.get("end");
+    const end = Math.min(total, endParam ? Number(endParam) || total : total);
+    return json({ total, entries: await this.bookEntries({ start, end }) });
+  }
+
+  /** Clôt un chapitre : de la fin du précédent jusqu'à `turn_end` (ou maintenant). */
+  private async cutChapter(meta: SessionMeta, body: unknown): Promise<Response> {
+    const input = (body ?? {}) as { title?: unknown; turn_end?: unknown };
+    const chapters = await this.chapterRows(meta);
+    const total = await this.storedTurnCount();
+    const start = chapters.at(-1)?.turn_end ?? 0;
+    const end = input.turn_end === undefined ? total : Number(input.turn_end);
+    if (!Number.isInteger(end) || end <= start || end > total) {
+      return json({ error: "invalid_cut" }, 400);
+    }
+    const title = cleanTitle(input.title) ?? `Chapitre ${chapters.length + 1}`;
+    const now = Date.now();
+    await this.env.DB.prepare(
+      `INSERT INTO session_chapters
+         (session_id, chapter_index, title, turn_start, turn_end, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(meta.sessionId, chapters.length, title, start, end, now, now)
+      .run();
+    return await this.book(meta);
+  }
+
+  /**
+   * Redécoupe complet : la liste donnée remplace tous les chapitres. Un
+   * chapitre dont les bornes n'ont pas bougé garde son texte (et son titre
+   * s'il n'en reçoit pas) : redécouper la fin ne réécrit pas le début.
+   */
+  private async recutChapters(meta: SessionMeta, body: unknown): Promise<Response> {
+    const input = (body ?? {}) as { chapters?: unknown };
+    if (!Array.isArray(input.chapters) || input.chapters.length > 500) {
+      return json({ error: "invalid_cuts" }, 400);
+    }
+    const total = await this.storedTurnCount();
+    const old = new Map(
+      (await this.chapterRows(meta)).map((c) => [`${c.turn_start}-${c.turn_end}`, c]),
+    );
+    const now = Date.now();
+    const statements: D1PreparedStatement[] = [
+      this.env.DB.prepare(`DELETE FROM session_chapters WHERE session_id = ?`).bind(
+        meta.sessionId,
+      ),
+    ];
+    let start = 0;
+    for (const [i, raw] of (input.chapters as unknown[]).entries()) {
+      const cut = (raw ?? {}) as { turn_end?: unknown; title?: unknown };
+      const end = Number(cut.turn_end);
+      if (!Number.isInteger(end) || end <= start || end > total) {
+        return json({ error: "invalid_cuts" }, 400);
+      }
+      const kept = old.get(`${start}-${end}`);
+      const title = cleanTitle(cut.title) ?? kept?.title ?? `Chapitre ${i + 1}`;
+      statements.push(
+        this.env.DB.prepare(
+          `INSERT INTO session_chapters
+             (session_id, chapter_index, title, turn_start, turn_end, text_md,
+              written_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(
+          meta.sessionId,
+          i,
+          title,
+          start,
+          end,
+          kept?.text_md ?? null,
+          kept?.written_at ?? null,
+          now,
+          now,
+        ),
+      );
+      start = end;
+    }
+    await this.env.DB.batch(statements);
+    return await this.book(meta);
+  }
+
+  /** Retouche à la main : titre et/ou texte d'un chapitre. */
+  private async editChapter(
+    meta: SessionMeta,
+    url: URL,
+    body: unknown,
+  ): Promise<Response> {
+    const index = Number(url.searchParams.get("index"));
+    const input = (body ?? {}) as { title?: unknown; text_md?: unknown };
+    const title = input.title === undefined ? undefined : cleanTitle(input.title);
+    if (title === null) return json({ error: "invalid_title" }, 400);
+    const text =
+      input.text_md === undefined
+        ? undefined
+        : typeof input.text_md === "string" && input.text_md.length <= 400_000
+          ? input.text_md.trim() || null
+          : false;
+    if (text === false) return json({ error: "invalid_text" }, 400);
+
+    const result = await this.env.DB.prepare(
+      `UPDATE session_chapters
+       SET title = COALESCE(?, title),
+           text_md = CASE WHEN ? THEN ? ELSE text_md END,
+           written_at = CASE WHEN ? THEN ? ELSE written_at END,
+           updated_at = ?
+       WHERE session_id = ? AND chapter_index = ?`,
+    )
+      .bind(
+        title ?? null,
+        text !== undefined ? 1 : 0,
+        text ?? null,
+        text !== undefined ? 1 : 0,
+        text ? Date.now() : null,
+        Date.now(),
+        meta.sessionId,
+        index,
+      )
+      .run();
+    if (!result.meta.changes) return json({ error: "chapter_not_found" }, 404);
+    return await this.book(meta);
+  }
+
+  /**
+   * Écrit (ou réécrit, ?force=1) un chapitre en roman, en flux SSE : `text`
+   * au fil de l'eau, puis `done` avec le chapitre enregistré, ou `error`.
+   * La génération va au bout même si le lecteur ferme la page : le texte est
+   * enregistré, il le retrouvera.
+   */
+  private async writeChapter(meta: SessionMeta, url: URL): Promise<Response> {
+    const index = Number(url.searchParams.get("index"));
+    const force = url.searchParams.get("force") === "1";
+    const chapters = await this.chapterRows(meta);
+    const chapter = chapters.find((c) => c.chapter_index === index);
+    if (!chapter) return json({ error: "chapter_not_found" }, 404);
+    if (chapter.text_md && !force) {
+      return json({ chapter, generated: false });
+    }
+    if (!this.env.ANTHROPIC_API_KEY) {
+      return json({ error: "narrator_not_configured" }, 503);
+    }
+    if (this.chapterInFlight.has(index)) {
+      return json({ error: "chapter_in_progress" }, 409);
+    }
+    const entries = await this.bookEntries({
+      start: chapter.turn_start,
+      end: chapter.turn_end,
+    });
+    if (entries.length === 0) return json({ error: "chapter_empty" }, 409);
+
+    const previous = chapters.find((c) => c.chapter_index === index - 1);
+    const content = buildChapterMessage({
+      number: index + 1,
+      title: chapter.title,
+      characterName: meta.characterName,
+      entries,
+      previousTail: previous?.text_md ? tailOf(previous.text_md, 1500) : null,
+    });
+
+    const { readable, writable } = new TransformStream();
+    this.chapterInFlight.add(index);
+    const running = this.pumpChapter(writable, meta, chapter, content).finally(() =>
+      this.chapterInFlight.delete(index),
+    );
+    this.ctx.waitUntil(running);
+    return new Response(readable, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      },
+    });
+  }
+
+  private async pumpChapter(
+    writable: WritableStream,
+    meta: SessionMeta,
+    chapter: ChapterRow,
+    content: string,
+  ): Promise<void> {
+    const writer = writable.getWriter();
+    const encoder = new TextEncoder();
+    // Le lecteur peut partir : on écrit alors dans le vide, sans s'arrêter.
+    let gone = false;
+    const write = async (chunk: string) => {
+      if (gone) return;
+      try {
+        await writer.write(encoder.encode(chunk));
+      } catch {
+        gone = true;
+      }
+    };
+    const send = (event: string, data: unknown) =>
+      write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const heartbeat = setInterval(() => {
+      void write(`: le romancier écrit\n\n`);
+    }, FIRST_TOKEN_HEARTBEAT_MS);
+
+    try {
+      await write(`: le romancier écrit\n\n`);
+      const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY! });
+      const stream = await client.messages.create({
+        model: NARRATION_MODEL,
+        output_config: NARRATION_OUTPUT,
+        max_tokens: MAX_CHAPTER_TOKENS,
+        system: await this.systemBlocks(meta),
+        // Mêmes outils que la narration : le préfixe en cache (outils puis
+        // prompt système, canon compris) est relu au lieu d'être repayé.
+        tools: [SCENE_TOOL],
+        tool_choice: { type: "none" },
+        messages: [{ role: "user", content }],
+        stream: true,
+      });
+      let raw = "";
+      let stopReason: string | null = null;
+      for await (const event of stream) {
+        if (
+          event.type === "content_block_delta" &&
+          event.delta.type === "text_delta"
+        ) {
+          raw += event.delta.text;
+          await send("text", { text: event.delta.text });
+        } else if (event.type === "message_start") {
+          this.logUsage("chapitre", meta.sessionId, event.message.usage);
+        } else if (event.type === "message_delta") {
+          stopReason = event.delta.stop_reason;
+          console.log(
+            `[game-session] fin de chapitre ${meta.sessionId} :`,
+            JSON.stringify({ stop_reason: stopReason, output: event.usage.output_tokens }),
+          );
+        }
+      }
+      const text = stripGmTags(raw).trim();
+      if (!text) throw new Error(`empty_chapter (${stopReason})`);
+
+      const now = Date.now();
+      await this.env.DB.prepare(
+        `UPDATE session_chapters SET text_md = ?, written_at = ?, updated_at = ?
+         WHERE session_id = ? AND chapter_index = ?
+           AND turn_start = ? AND turn_end = ?`,
+      )
+        .bind(
+          text,
+          now,
+          now,
+          meta.sessionId,
+          chapter.chapter_index,
+          chapter.turn_start,
+          chapter.turn_end,
+        )
+        .run();
+      await send("done", {
+        chapter: { ...chapter, text_md: text, written_at: now },
+        truncated: stopReason === "max_tokens",
+      });
+    } catch (err) {
+      console.error(`[game-session] chapitre ${meta.sessionId} :`, err);
+      await send("error", { error: "chapter_failed" });
+    } finally {
+      clearInterval(heartbeat);
+      if (!gone) await writer.close().catch(() => {});
+    }
+  }
+
+  /**
+   * Le MJ propose un découpage de la partie ouverte (tout l'historique, pour
+   * une partie jouée avant le livre). Rien n'est enregistré : le joueur
+   * relit, ajuste, puis valide via /book/cuts.
+   */
+  private async proposeChapters(meta: SessionMeta): Promise<Response> {
+    if (!this.env.ANTHROPIC_API_KEY) {
+      return json({ error: "narrator_not_configured" }, 503);
+    }
+    const chapters = await this.chapterRows(meta);
+    const total = await this.storedTurnCount();
+    const from = chapters.at(-1)?.turn_end ?? 0;
+    const entries = await this.bookEntries({ start: from, end: total });
+    if (entries.length === 0) return json({ from, chapters: [] });
+
+    let plan: Array<{ end_after: number; title: string }>;
+    try {
+      const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
+      const response = await client.messages.create({
+        model: NARRATION_MODEL,
+        output_config: {
+          ...NARRATION_OUTPUT,
+          format: { type: "json_schema", schema: CHAPTER_PLAN_SCHEMA },
+        },
+        max_tokens: 8000,
+        system: await this.systemBlocks(meta),
+        tools: [SCENE_TOOL],
+        tool_choice: { type: "none" },
+        messages: [
+          {
+            role: "user",
+            content: buildChapterPlanMessage({ entries, firstIndex: entries[0].index }),
+          },
+        ],
+      });
+      this.logUsage("plan du livre", meta.sessionId, response.usage);
+      const text = response.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join("");
+      plan = (JSON.parse(text) as { chapters: typeof plan }).chapters;
+    } catch (err) {
+      console.error(`[game-session] plan du livre ${meta.sessionId} :`, err);
+      return json({ error: "plan_failed" }, 502);
+    }
+
+    return json({ from, chapters: normalizePlan(plan, entries, from, total) });
   }
 
   /**
