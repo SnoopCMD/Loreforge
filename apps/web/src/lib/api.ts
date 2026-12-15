@@ -144,6 +144,12 @@ const MESSAGES: Record<string, string> = {
   generation_failed: "Le narrateur s'est interrompu. Relancez votre action.",
   stream_timeout: "Le narrateur ne répond plus. Relancez votre action.",
   turn_in_progress: "Un tour est déjà en cours.",
+  chapter_in_progress: "Ce chapitre est déjà en cours d'écriture.",
+  chapter_empty: "Ce chapitre ne contient aucun échange.",
+  invalid_cut: "Ce découpage ne tient pas : rien de nouveau à mettre dans un chapitre.",
+  invalid_cuts: "Ce découpage ne tient pas : les chapitres doivent se suivre.",
+  plan_failed: "Le MJ n'a pas pu proposer de découpage. Réessayez.",
+  chapter_failed: "L'écriture du chapitre s'est interrompue. Réessayez.",
 };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -1087,3 +1093,57 @@ export const narrateAct = async (id: string, index: number) =>
   (await request<{ act: ActRecord }>(`/sessions/${id}/acts/${index}/narrate`, { method: "POST" })).act;
 
 export const actAudioUrl = (id: string, index: number) => `/api/sessions/${id}/acts/${index}/audio`;
+
+// ── Livre de la partie ──
+
+export interface ChapterRecord {
+  chapter_index: number;
+  title: string;
+  turn_start: number;
+  turn_end: number;
+  text_md: string | null;
+  written_at: number | null;
+}
+
+export interface Book {
+  chapters: ChapterRecord[];
+  /** Nombre d'entrées de l'historique (joueur et MJ). */
+  total: number;
+  /** Début de la partie pas encore mise en chapitre. */
+  open_start: number;
+}
+
+export interface BookEntry {
+  index: number;
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface ChapterCut {
+  turn_end: number;
+  title?: string;
+}
+
+export const getBook = (id: string) => request<Book>(`/sessions/${id}/book`);
+
+export const getBookTranscript = async (id: string, start = 0, end?: number) =>
+  (
+    await request<{ entries: BookEntry[] }>(
+      `/sessions/${id}/book/transcript?start=${start}${end === undefined ? "" : `&end=${end}`}`,
+    )
+  ).entries;
+
+export const cutChapter = (id: string, cut: Partial<ChapterCut> = {}) =>
+  request<Book>(`/sessions/${id}/book/cut`, json("POST", cut));
+
+export const saveChapterCuts = (id: string, chapters: ChapterCut[]) =>
+  request<Book>(`/sessions/${id}/book/cuts`, json("PUT", { chapters }));
+
+export const editChapter = (id: string, index: number, patch: { title?: string; text_md?: string }) =>
+  request<Book>(`/sessions/${id}/book/chapters/${index}`, json("PATCH", patch));
+
+export const proposeChapters = (id: string) =>
+  request<{ from: number; chapters: Array<{ turn_start: number; turn_end: number; title: string }> }>(
+    `/sessions/${id}/book/propose`,
+    { method: "POST" },
+  );

@@ -306,6 +306,9 @@
       <span class="r-when">{relativeTime(s.finished_at ?? s.created_at)}</span>
     </a>
     <a class="r-act" href={sessionHref(s)}>{s.status === "finished" ? "Relire" : "Reprendre"}</a>
+    {#if s.status === "playing" || s.status === "finished"}
+      <a class="r-book" href={`#/partie/${s.id}/livre`} aria-label="Le livre de la partie" title="Le livre de la partie"><Icon name="book" size={16} /></a>
+    {/if}
     {#if s.role === "host"}
       <button
         type="button"
@@ -401,6 +404,14 @@
     font-weight: 600;
     color: var(--lf-accent);
     text-decoration: none;
+  }
+  .r-book {
+    display: inline-flex;
+    color: var(--lf-text-dim);
+    padding: 4px 6px;
+  }
+  .r-book:hover {
+    color: var(--lf-accent);
   }
   .r-del {
     border: 0;

@@ -718,6 +718,44 @@ sessions.get("/:id/acts/:index/audio", async (c) => {
   );
 });
 
+// ── Livre de la partie ────────────────────────────────────────────────
+// Lire : tout membre. Découper, retoucher, écrire : l'hôte — chaque écriture
+// est une génération longue sur la bible de l'hôte.
+
+/** Appel d'un endpoint « livre » du DO, query string comprise. */
+function bookCall(path: string, opts: { host?: boolean; query?: string[] } = {}) {
+  return async (c: Context<AppEnv>): Promise<Response> => {
+    const found = await access(c, { host: opts.host });
+    if (denied(found)) return found;
+    const qs = new URLSearchParams();
+    for (const key of opts.query ?? []) {
+      const value = c.req.param(key) ?? c.req.query(key);
+      if (value !== undefined) qs.set(key, value);
+    }
+    const query = qs.toString();
+    const method = c.req.method;
+    return stubFor(c, found.row.id).fetch(
+      `https://do${path}${query ? `?${query}` : ""}`,
+      {
+        method,
+        headers: { "content-type": "application/json" },
+        body: method === "GET" ? undefined : await c.req.text(),
+      },
+    );
+  };
+}
+
+sessions.get("/:id/book", bookCall("/book"));
+sessions.get("/:id/book/transcript", bookCall("/book/transcript", { query: ["start", "end"] }));
+sessions.post("/:id/book/cut", bookCall("/book/cut", { host: true }));
+sessions.put("/:id/book/cuts", bookCall("/book/cuts", { host: true }));
+sessions.post("/:id/book/propose", bookCall("/book/propose", { host: true }));
+sessions.patch("/:id/book/chapters/:index", bookCall("/book/chapter", { host: true, query: ["index"] }));
+sessions.post(
+  "/:id/book/chapters/:index/write",
+  bookCall("/book/write", { host: true, query: ["index", "force"] }),
+);
+
 // DELETE /api/sessions/:id — efface une session et tout ce qu'elle a laissé :
 // storage du DO (historique, faits, inventions), caches KV, propositions de
 // canon issues d'elle, puis la ligne D1. Le canon déjà accepté, lui, reste —
@@ -747,6 +785,9 @@ sessions.delete("/:id", async (c) => {
       row.id,
     ),
     c.env.DB.prepare(`DELETE FROM session_acts WHERE session_id = ?`).bind(
+      row.id,
+    ),
+    c.env.DB.prepare(`DELETE FROM session_chapters WHERE session_id = ?`).bind(
       row.id,
     ),
     c.env.DB.prepare(`DELETE FROM session_invites WHERE session_id = ?`).bind(

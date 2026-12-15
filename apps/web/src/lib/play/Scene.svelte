@@ -391,6 +391,19 @@
     </div>
 
     <div class="actions">
+      {#if game.sceneBreak && !game.busy}
+        <div class="chapter-hint" in:fade>
+          <span><Icon name="book" size={14} /> Fin de scène. Clore le chapitre du livre ici ?</span>
+          <button type="button" class="link" onclick={() => game.closeChapter()}>Clore le chapitre</button>
+          <button type="button" class="link" aria-label="Ignorer" onclick={() => (game.sceneBreak = false)}><Icon name="close" size={14} /></button>
+        </div>
+      {:else if game.chapterNote}
+        <div class="chapter-hint" class:off={!game.chapterNote.ok} in:fade>
+          <span><Icon name="book" size={14} /> {game.chapterNote.text}</span>
+          {#if game.chapterNote.ok}<a class="link" href={`#/partie/${game.id}/livre`}>Lire le livre</a>{/if}
+          <button type="button" class="link" aria-label="Fermer" onclick={() => (game.chapterNote = null)}><Icon name="close" size={14} /></button>
+        </div>
+      {/if}
       {#if game.error}
         <div class="error" in:fade>
           <p>{game.error}</p>
@@ -469,6 +482,8 @@
           <button type="button" class="link" onclick={() => (confirmFinish = false)}>Non</button>
           <button type="button" class="link danger" disabled={game.busy} onclick={onfinish}>Oui, terminer</button>
         {:else}
+          <a class="link" href={`#/partie/${game.id}/livre`}>Le livre</a>
+          <button type="button" class="link" disabled={game.busy} onclick={() => game.closeChapter()}>Clore le chapitre</button>
           <button type="button" class="link" disabled={game.busy} onclick={() => (confirmFinish = true)}>
             Terminer la partie
           </button>
@@ -507,6 +522,8 @@
         <button type="button" class="link" onclick={() => (confirmFinish = false)}>Non</button>
         <button type="button" class="link danger" disabled={game.busy} onclick={() => { drawerOpen = false; onfinish(); }}>Oui, terminer</button>
       {:else}
+        <a class="link" href={`#/partie/${game.id}/livre`}>Le livre</a>
+        <button type="button" class="link" disabled={game.busy} onclick={() => { drawerOpen = false; void game.closeChapter(); }}>Clore le chapitre</button>
         <button type="button" class="link" disabled={game.busy} onclick={() => (confirmFinish = true)}>Terminer la partie</button>
       {/if}
     </div>
@@ -1227,6 +1244,36 @@
     font-weight: 700;
     text-decoration: underline;
     cursor: pointer;
+  }
+  .chapter-hint {
+    display: flex;
+    align-items: center;
+    gap: var(--lf-space-3);
+    flex-wrap: wrap;
+    margin-bottom: var(--lf-space-2);
+    padding: var(--lf-space-2) var(--lf-space-3);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    font-size: var(--lf-text-sm);
+    color: var(--lf-text-dim);
+  }
+  .chapter-hint span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+  .chapter-hint .link,
+  .chapter-hint a.link {
+    color: var(--lf-accent);
+    text-decoration: none;
+  }
+  a.link {
+    text-decoration: none;
+  }
+  .chapter-hint.off .link {
+    color: var(--lf-text-faint);
   }
   .end-row {
     display: flex;

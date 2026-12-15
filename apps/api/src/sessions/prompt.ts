@@ -890,3 +890,122 @@ ${lignes.join("\n\n")}
 
 Résous ces actions dans une seule narration, en donnant sa place à chacun.`;
 }
+
+// ── Livre de la partie : chapitres romancés ──────────────────────────────
+
+/** Une entrée de l'historique, telle qu'on la relit pour le livre. */
+export interface BookEntry {
+  index: number;
+  role: "user" | "assistant";
+  text: string;
+}
+
+function transcriptOf(entries: BookEntry[], clip?: number): string {
+  return entries
+    .map((e) => {
+      const who = e.role === "user" ? "JOUEUR" : "MJ";
+      const text =
+        clip && e.text.length > clip ? `${e.text.slice(0, clip)}…` : e.text;
+      return `[${e.index}] ${who}\n${text.trim()}`;
+    })
+    .join("\n\n");
+}
+
+/**
+ * Commande d'écriture d'un chapitre. Pas un résumé : la même histoire, à la
+ * même ampleur, réécrite en roman. La transcription part dans UN message (pas
+ * en tours alternés) : le modèle ne doit pas la prendre pour une partie à
+ * continuer.
+ */
+export function buildChapterMessage(input: {
+  number: number;
+  title: string;
+  characterName: string | null;
+  entries: BookEntry[];
+  previousTail: string | null;
+}): string {
+  const hero = input.characterName
+    ? `Le personnage du joueur s'appelle ${input.characterName}.`
+    : "Le joueur incarne le personnage principal ; nomme-le comme la partie l'a nommé.";
+  const before = input.previousTail
+    ? `Fin du chapitre précédent, pour la continuité (ne la réécris pas) :
+<<<
+${input.previousTail}
+>>>
+
+`
+    : "";
+  return `Tu tiens maintenant la plume du romancier : cette partie devient un livre.
+Voici la transcription d'un passage de la partie, entre le joueur et toi (MJ).
+
+${before}<<<TRANSCRIPTION
+${transcriptOf(input.entries)}
+TRANSCRIPTION>>>
+
+Écris le chapitre ${input.number}, « ${input.title} », à partir de ce passage.
+
+- ${hero}
+- Roman à la troisième personne, au passé, dans le ton de cet univers.
+- Ce n'est PAS un résumé : garde chaque scène, dans l'ordre, avec la même
+  ampleur que la narration d'origine. Reprends les descriptions, développe-les
+  si besoin, garde les dialogues (en les polissant) et leurs répliques.
+- Les actions et paroles du joueur deviennent les gestes et les répliques du
+  personnage, sans jamais citer le joueur.
+- Rien de la mécanique : pas de dés, de jets, de seuils, de Souffle, d'options
+  proposées, de choix, de méta.
+- N'invente aucun événement qui ne se soit pas joué ; seuls les détails de
+  texture (sensations, gestes, transitions) peuvent être ajoutés.
+- Markdown simple : des paragraphes, les dialogues avec tirets ou guillemets,
+  « * * * » pour un changement de scène. Pas de titre : il est déjà affiché.
+- Aucune balise.
+
+Réponds uniquement avec le texte du chapitre.`;
+}
+
+/**
+ * Proposition de découpage en chapitres d'une partie déjà jouée. Les textes du
+ * MJ sont tronqués : pour trouver les coutures du récit, le début de chaque
+ * scène suffit, et une longue partie resterait sinon très chère à relire.
+ */
+export function buildChapterPlanMessage(input: {
+  entries: BookEntry[];
+  firstIndex: number;
+}): string {
+  return `Voici la transcription d'une partie (le joueur et toi, MJ), numérotée.
+Elle doit devenir un livre : propose son découpage en chapitres.
+
+<<<TRANSCRIPTION
+${transcriptOf(input.entries, 700)}
+TRANSCRIPTION>>>
+
+- Un chapitre = une unité de récit : une journée, un lieu, un épisode (un cours,
+  un voyage, une rencontre décisive). Coupe sur une vraie rupture : changement
+  de lieu ou de moment, fin d'une scène, révélation.
+- Pas de chapitre minuscule : quelques échanges au moins, sauf si l'histoire
+  le demande.
+- Chaque chapitre se termine APRÈS une entrée MJ : donne son numéro dans
+  end_after. Les numéros commencent à ${input.firstIndex} et croissent.
+- Si la fin de la transcription est en pleine scène, ne la mets dans aucun
+  chapitre : elle restera ouverte.
+- Un titre court et évocateur par chapitre, sans numéro, en français.`;
+}
+
+export const CHAPTER_PLAN_SCHEMA = {
+  type: "object",
+  properties: {
+    chapters: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          end_after: { type: "integer" },
+          title: { type: "string" },
+        },
+        required: ["end_after", "title"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["chapters"],
+  additionalProperties: false,
+} as const;
