@@ -799,6 +799,7 @@
     .sheet {
       inset: var(--lf-space-8) 0 0 0;
       width: 100%;
+      padding-bottom: env(safe-area-inset-bottom);
       border-radius: var(--lf-radius-xl) var(--lf-radius-xl) 0 0;
     }
     .add-link {

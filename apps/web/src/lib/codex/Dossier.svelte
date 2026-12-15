@@ -665,6 +665,7 @@
     }
     .dossier {
       inset: var(--lf-space-4) 0 0;
+      padding-bottom: env(safe-area-inset-bottom);
       border-radius: var(--lf-radius-xl) var(--lf-radius-xl) 0 0;
     }
   }

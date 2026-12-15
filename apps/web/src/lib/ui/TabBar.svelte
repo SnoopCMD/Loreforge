@@ -74,6 +74,7 @@
     border-bottom: 1px solid var(--lf-border);
   }
   .tabs {
+    min-width: 0;
     display: flex;
     gap: var(--lf-space-1);
     padding-top: 8px; /* place pour le losange (sinon rogné par overflow) */

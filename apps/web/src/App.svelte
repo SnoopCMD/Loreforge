@@ -1,5 +1,6 @@
 <script lang="ts">
   import UpdateNotice from "./lib/UpdateNotice.svelte";
+  import IosInstallHelp from "./lib/pwa/IosInstallHelp.svelte";
   import { route, go } from "./lib/router.svelte";
   import { auth, refreshUser } from "./lib/session.svelte";
   import AppShell from "./lib/shell/AppShell.svelte";
@@ -39,6 +40,7 @@
 </script>
 
 <UpdateNotice />
+<IosInstallHelp />
 
 {#if auth.user === undefined}
   <div class="splash" aria-busy="true" aria-label="Chargement"><Logo size={40} /></div>

@@ -121,4 +121,9 @@
   .error {
     color: var(--lf-danger, #b3261e);
   }
+  @media (max-width: 700px) {
+    .new-game {
+      padding: var(--lf-space-6) var(--lf-space-4) var(--lf-space-12);
+    }
+  }
 </style>

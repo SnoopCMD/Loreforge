@@ -566,6 +566,8 @@
   @media (max-width: 700px) {
     .panel {
       inset: 0;
+      padding-top: max(var(--lf-space-4), env(safe-area-inset-top));
+      padding-bottom: max(var(--lf-space-4), env(safe-area-inset-bottom));
       border-radius: 0;
     }
   }

@@ -196,6 +196,11 @@
         {/each}
         <span class="souffle-label">Souffle</span>
       </div>
+      <!-- Téléphone : un seul bouton ouvre le menu (ses onglets font le reste). -->
+      <button type="button" class="menu-one" aria-label="Menu de jeu" onclick={() => openMenu()}>
+        <Icon name="more" size={20} />
+        {#if game.journal.quests.some((q) => q.status === "active")}<span class="dot"></span>{/if}
+      </button>
     </header>
 
     <nav class="menu-dock" aria-label="Menu de jeu">
@@ -534,6 +539,9 @@
     font: inherit;
     font-weight: 600;
     cursor: pointer;
+  }
+  .menu-one {
+    display: none;
   }
   .souffle {
     display: flex;
@@ -1040,6 +1048,148 @@
     }
     .actions {
       padding: var(--lf-space-3) var(--lf-space-5) var(--lf-space-4);
+    }
+  }
+  /* ── Téléphone : le récit d'abord. En-tête compact, un seul bouton de
+     menu, présents en bande qui défile, options resserrées. Les options
+     s'effacent quand on écrit sa propre action (clavier ouvert). ── */
+  @media (max-width: 600px) {
+    .scenery {
+      min-height: 0;
+    }
+    .top {
+      align-items: center;
+      gap: var(--lf-space-3);
+      padding: calc(var(--lf-space-3) + env(safe-area-inset-top)) var(--lf-space-4) var(--lf-space-2);
+    }
+    .quit {
+      margin-top: 0;
+    }
+    .universe {
+      overflow: hidden;
+      font-size: 0.7rem;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    h1 {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      overflow: hidden;
+      font-size: clamp(1.5rem, 7vw, 1.9rem);
+    }
+    .souffle {
+      gap: 4px;
+      margin-top: 0;
+    }
+    .orb {
+      width: 0.7rem;
+      height: 0.7rem;
+    }
+    .souffle-label,
+    .menu-dock {
+      display: none;
+    }
+    .menu-one {
+      position: relative;
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 2.5rem;
+      height: 2.5rem;
+      border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+      border-radius: 50%;
+      background: color-mix(in srgb, var(--lf-surface) 70%, transparent);
+      color: inherit;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .cast {
+      flex-wrap: nowrap;
+      gap: var(--lf-space-2);
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding: var(--lf-space-1) var(--lf-space-4) var(--lf-space-3);
+    }
+    .person {
+      flex: none;
+      width: 3.75rem;
+      gap: 2px;
+    }
+    .portrait {
+      width: 2.75rem;
+      height: 2.75rem;
+    }
+    .monogram {
+      font-size: 1rem;
+    }
+    .speak {
+      right: -2px;
+      bottom: -2px;
+      width: 1.1rem;
+      height: 1.1rem;
+    }
+    .speak :global(svg) {
+      width: 10px;
+      height: 10px;
+    }
+    .portrait.talk {
+      overflow: visible;
+    }
+    .name {
+      max-width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .toast {
+      top: auto;
+      bottom: var(--lf-space-2);
+      left: var(--lf-space-4);
+      max-width: calc(100% - 2 * var(--lf-space-4));
+    }
+    .story {
+      padding: var(--lf-space-4) var(--lf-space-4) var(--lf-space-3);
+      font-size: 1.04rem;
+      line-height: 1.6;
+    }
+    .actions {
+      gap: var(--lf-space-2);
+      padding: var(--lf-space-3) var(--lf-space-3) calc(var(--lf-space-2) + env(safe-area-inset-bottom));
+    }
+    .choices {
+      gap: 6px;
+      max-height: 34dvh;
+      overflow-y: auto;
+    }
+    .choices button {
+      padding: 0.6rem var(--lf-space-3);
+      font-size: 0.98rem;
+      line-height: 1.35;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .choices button:hover {
+      transform: none;
+    }
+    .actions:focus-within .choices {
+      display: none;
+    }
+    .free input {
+      min-height: 46px;
+      font-size: 16px; /* sous 16 px, Safari iOS zoome sur le champ */
+    }
+    .free button {
+      width: 46px;
+    }
+    .roll-btn {
+      width: 100%;
+      min-height: 48px;
+    }
+    .end-row {
+      justify-content: center;
+    }
+    .actions:focus-within .end-row {
+      display: none;
     }
   }
 </style>

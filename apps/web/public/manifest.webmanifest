@@ -1,0 +1,26 @@
+{
+  "id": "/v2/",
+  "name": "Loreforge",
+  "short_name": "Loreforge",
+  "description": "Vivez votre univers : parties de jeu de rôle narrées par IA sur la bible de votre monde.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/v2/#/",
+  "scope": "/v2/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#e9e4da",
+  "theme_color": "#e9e4da",
+  "categories": ["games", "entertainment", "books"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Mes parties", "short_name": "Jouer", "url": "/v2/#/parties", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "Bibliothèque", "short_name": "Bibliothèque", "url": "/v2/#/bibliotheque", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
+  ]
+}

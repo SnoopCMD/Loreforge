@@ -10,6 +10,7 @@
   import Icon, { type IconName } from "../lib/ui/Icon.svelte";
   import StatusChip from "../lib/ui/StatusChip.svelte";
   import UniverseCard from "../lib/ui/UniverseCard.svelte";
+  import InstallCard from "../lib/pwa/InstallCard.svelte";
 
   // Accueil connecté : reprendre, lancer, retrouver. Les écrans de partie
   // restent sur l'interface actuelle jusqu'à R3 (liens `legacy`).
@@ -48,6 +49,8 @@
     <Eyebrow text={today} tone="dim" />
     <h1>{greeting()}, {auth.user ? displayName(auth.user) : ""}.</h1>
   </header>
+
+  <InstallCard />
 
   {#if failed}
     <p class="failed">Impossible de charger vos données pour le moment.</p>

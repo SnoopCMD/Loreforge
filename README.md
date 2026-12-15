@@ -29,6 +29,13 @@ npm run build:web      # construit apps/web dans apps/api/public/v2 → http://l
 npm run dev:web        # ou : Vite en direct sur http://localhost:5173/v2/ (API proxifiée vers :8787)
 ```
 
+La v2 est une application installable (PWA, portée `/v2/`) : manifeste et
+icônes dans `apps/web/public/`, service worker dans `apps/web/sw/sw.ts`
+(transpilé au build en `/v2/sw.js`, avec la liste des fichiers à pré-cacher).
+Sur Android/Chrome, le menu Compte et l'accueil proposent « Installer » ; sur
+iPhone, une notice explique « Partager → Sur l'écran d'accueil ». Hors ligne,
+la coque et les dernières réponses d'API lues restent consultables.
+
 Sans connexion Cloudflare, `npx wrangler dev -c apps/api/wrangler.test.jsonc`
 sert l'API et les deux fronts sans les bindings distants (pas de RAG ni d'IA
 Workers). La vitrine du design system est sur `/v2/#/design`.
