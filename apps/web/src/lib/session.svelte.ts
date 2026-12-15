@@ -1,6 +1,7 @@
 // Session utilisateur côté front : chargée une fois au démarrage, mise à jour
 // à la connexion et à la déconnexion. `undefined` = pas encore vérifiée.
 import { fetchMe, logout as apiLogout, type User } from "./api";
+import { forgetOfflineData } from "./pwa.svelte";
 
 export const auth = $state<{ user: User | null | undefined }>({ user: undefined });
 
@@ -13,6 +14,7 @@ export async function signOut(): Promise<void> {
   try {
     await apiLogout();
   } finally {
+    forgetOfflineData();
     auth.user = null;
   }
 }

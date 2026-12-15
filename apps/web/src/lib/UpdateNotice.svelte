@@ -58,6 +58,17 @@
     font-size: var(--lf-text-sm);
     box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
   }
+  @media (max-width: 760px) {
+    .update {
+      left: var(--lf-space-3);
+      right: var(--lf-space-3);
+      bottom: calc(76px + env(safe-area-inset-bottom));
+      transform: none;
+    }
+    .update span {
+      flex: 1;
+    }
+  }
   button {
     font: inherit;
     font-weight: 600;

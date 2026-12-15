@@ -119,6 +119,13 @@
     // Garde le volet au rechargement, sans empiler d'historique.
     history.replaceState(null, "", `#/univers/${id}${VIEW_PATH[v]}`);
   }
+  // Sur téléphone, la bande des volets défile : le volet actif reste visible.
+  $effect(() => {
+    void view;
+    requestAnimationFrame(() =>
+      document.querySelector(".views .on")?.scrollIntoView({ inline: "nearest", block: "nearest" }),
+    );
+  });
 
   // Lien interne suivi hors de l'onglet Bible (dossier, fiche…) : on y va.
   let xrefFocus = $state<XrefTarget | null>(null);
@@ -1256,6 +1263,54 @@
     }
     .band {
       padding: var(--lf-space-4);
+    }
+    /* Téléphone : les actions de l'en-tête et les volets deviennent des
+       bandes qui défilent au doigt, sans imposer leur largeur à la page. */
+    .head h1 {
+      font-size: clamp(2rem, 10vw, 2.75rem);
+      overflow-wrap: anywhere;
+    }
+    .stats {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+    .head-actions {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      contain: inline-size;
+      scrollbar-width: none;
+      margin-inline: calc(-1 * var(--lf-space-4));
+      padding: 2px var(--lf-space-4) 6px;
+      scroll-padding-inline: var(--lf-space-4);
+    }
+    .head-actions :global(.btn) {
+      flex: none;
+    }
+    .views {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      display: flex;
+      overflow-x: auto;
+      contain: inline-size;
+      scrollbar-width: none;
+      margin-inline: calc(-1 * var(--lf-space-4));
+      padding: var(--lf-space-2) var(--lf-space-4);
+      border: 0;
+      border-bottom: 1px solid var(--lf-border);
+      border-radius: 0;
+      background: color-mix(in oklab, var(--lf-bg), transparent 6%);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .views button {
+      flex: none;
+      min-height: 40px;
+      white-space: nowrap;
+    }
+    .views::-webkit-scrollbar,
+    .head-actions::-webkit-scrollbar {
+      display: none;
     }
   }
 </style>

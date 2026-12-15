@@ -544,7 +544,7 @@
   }
   @media (max-width: 700px) {
     .launch {
-      padding: var(--lf-space-6) var(--lf-space-5) var(--lf-space-16);
+      padding: var(--lf-space-6) var(--lf-space-4) var(--lf-space-12);
     }
   }
 </style>

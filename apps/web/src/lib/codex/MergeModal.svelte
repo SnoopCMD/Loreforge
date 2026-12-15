@@ -150,7 +150,7 @@
     left: 50%;
     translate: -50% -50%;
     width: min(620px, calc(100vw - 2 * var(--lf-space-4)));
-    max-height: calc(100vh - 2 * var(--lf-space-4));
+    max-height: calc(100dvh - 2 * var(--lf-space-4));
     display: flex;
     flex-direction: column;
     overflow: hidden;

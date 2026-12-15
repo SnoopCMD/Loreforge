@@ -517,6 +517,13 @@
     font-size: var(--lf-text-sm);
   }
   @media (max-width: 700px) {
+    .games {
+      padding: var(--lf-space-6) var(--lf-space-4) var(--lf-space-12);
+    }
+    .head {
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
     .r-main {
       grid-template-columns: 1fr auto;
     }
