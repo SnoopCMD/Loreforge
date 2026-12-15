@@ -138,6 +138,10 @@
   // Raccourcis : 1-3 pour les options, M pour le menu.
   function onkey(e: KeyboardEvent) {
     if (menuOpen) return;
+    if (drawerOpen && e.key === "Escape") {
+      drawerOpen = false;
+      return;
+    }
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "m" || e.key === "M") {
@@ -153,19 +157,93 @@
   }
 
   // ── Défilement du récit ──
+  // Pas de défilement automatique : le récit ne bouge que sous le doigt du
+  // joueur. Le texte qui arrive sous le pli est signalé par « Suite », qui
+  // mène au début du nouveau passage (puis avance d'un écran à la fois).
   let story: HTMLElement | undefined = $state();
-  let pinned = true;
+  let atBottom = $state(true);
+  let unseen = $state(false);
+  /** Premier élément du récit arrivé hors de vue : là où « Suite » mène. */
+  let jumpTo: number | null = null;
+  let seenLength = 0;
   function onscroll() {
     if (!story) return;
-    pinned = story.scrollHeight - story.scrollTop - story.clientHeight < 80;
+    atBottom = story.scrollHeight - story.scrollTop - story.clientHeight < 40;
+    if (atBottom) {
+      unseen = false;
+      jumpTo = null;
+    }
   }
   $effect(() => {
-    void game.feed.length;
+    const length = game.feed.length;
     void game.live;
-    void scene;
-    if (!pinned || !story) return;
-    void tick().then(() => story?.scrollTo({ top: story.scrollHeight, behavior: "smooth" }));
+    void game.busy;
+    void tick().then(() => {
+      if (!story) return;
+      if (length > seenLength && jumpTo === null && seenLength > 0) jumpTo = seenLength;
+      seenLength = length;
+      onscroll();
+      if (!atBottom) unseen = true;
+    });
   });
+  function scrollToEl(el: Element, smooth: boolean) {
+    if (!story) return;
+    const top = story.scrollTop + el.getBoundingClientRect().top - story.getBoundingClientRect().top - 16;
+    story.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+  }
+  // À l'ouverture : on reprend au début du dernier passage du narrateur.
+  let placed = false;
+  $effect(() => {
+    if (placed || !story || !game.feed.length) return;
+    placed = true;
+    void tick().then(() => {
+      if (!story) return;
+      const last = [...story.querySelectorAll(".gm[data-feed]")].at(-1);
+      if (last) scrollToEl(last, false);
+      else story.scrollTop = story.scrollHeight;
+      seenLength = game.feed.length;
+      onscroll();
+      unseen = false;
+    });
+  });
+  function readOn() {
+    if (!story) return;
+    const target =
+      (jumpTo !== null ? story.querySelector(`[data-feed="${jumpTo}"]`) : null) ?? story.querySelector(".live");
+    const viewTop = story.getBoundingClientRect().top;
+    if (target && target.getBoundingClientRect().top > viewTop + 24) scrollToEl(target, true);
+    else story.scrollBy({ top: story.clientHeight - 80, behavior: "smooth" });
+    jumpTo = null;
+  }
+
+  // ── Suggestions de réponse ──
+  // Téléphone et tablette : rangées dans un tiroir, pour laisser tout l'écran
+  // à la lecture. Sur grand écran, elles restent sous le récit.
+  const narrowQuery = matchMedia("(max-width: 900px)");
+  let narrow = $state(narrowQuery.matches);
+  $effect(() => {
+    const on = () => (narrow = narrowQuery.matches);
+    narrowQuery.addEventListener("change", on);
+    return () => narrowQuery.removeEventListener("change", on);
+  });
+  let drawerOpen = $state(false);
+  /** De nouvelles suggestions sont arrivées depuis la dernière ouverture. */
+  let fresh = $state(false);
+  let lastOptions = "";
+  $effect(() => {
+    const key = options.join("\n");
+    if (key && key !== lastOptions) fresh = true;
+    lastOptions = key;
+    if (!options.length && !canAct) drawerOpen = false;
+  });
+  function openDrawer() {
+    drawerOpen = true;
+    fresh = false;
+  }
+  function choose(option: string) {
+    drawerOpen = false;
+    void game.act(option);
+  }
 
   let confirmFinish = $state(false);
 </script>
@@ -275,14 +353,15 @@
         <button type="button" disabled={!canAct} onclick={() => game.closeTalk()}>Quitter la conversation</button>
       </header>
     {/if}
+    <div class="story-wrap">
     <div class="story" class:dialogue={game.talk} bind:this={story} {onscroll} aria-live="polite">
       {#snippet feedItem(item: FeedItem, i: number)}
         {#if item.kind === "gm"}
-          <div class="gm" class:recent={i >= game.feed.length - 2}>{@html narrationHtml(item.text)}</div>
+          <div class="gm" data-feed={i} class:recent={i >= game.feed.length - 2}>{@html narrationHtml(item.text)}</div>
         {:else if item.kind === "player"}
-          <p class="player">{item.text}</p>
+          <p class="player" data-feed={i}>{item.text}</p>
         {:else}
-          <div class="past-roll"><Dice roll={item.roll} compact /></div>
+          <div class="past-roll" data-feed={i}><Dice roll={item.roll} compact /></div>
         {/if}
       {/snippet}
       {#if current}
@@ -303,6 +382,12 @@
       {:else if game.busy && !game.rolling}
         <div class="thinking" in:fade><Thinking text={game.closingAct ? "L'acte se referme…" : "Le narrateur prend la parole…"} /></div>
       {/if}
+    </div>
+    {#if unseen}
+      <button type="button" class="read-on" onclick={readOn} transition:fly={{ y: 10, duration: 200 }}>
+        Suite <span aria-hidden="true">↓</span>
+      </button>
+    {/if}
     </div>
 
     <div class="actions">
@@ -333,7 +418,7 @@
           </button>
         </div>
       {:else}
-        {#if options.length && canAct}
+        {#if options.length && canAct && !narrow}
           <ol class="choices">
             {#each options as option, i (option)}
               <li in:fly={{ y: 10, duration: 280, delay: i * 60 }}>
@@ -346,6 +431,20 @@
           </ol>
         {/if}
         <form class="free" onsubmit={submitDraft}>
+          {#if narrow}
+            <button
+              type="button"
+              class="ideas"
+              class:fresh={fresh && options.length > 0 && canAct}
+              aria-label={options.length && canAct ? `Suggestions de réponse (${options.length})` : "Suggestions et options"}
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              onclick={openDrawer}
+            >
+              <Icon name="sparkle" size={18} />
+              {#if options.length && canAct}<span class="count">{options.length}</span>{/if}
+            </button>
+          {/if}
           <input
             bind:value={draft}
             maxlength="4000"
@@ -363,6 +462,7 @@
         </form>
       {/if}
 
+      {#if !narrow}
       <div class="end-row">
         {#if confirmFinish}
           <span>Clore la partie et écrire son résumé ?</span>
@@ -374,9 +474,44 @@
           </button>
         {/if}
       </div>
+      {/if}
     </div>
   </section>
 </div>
+
+{#if narrow && drawerOpen}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="drawer-veil" onclick={() => (drawerOpen = false)} transition:fade={{ duration: 160 }}></div>
+  <div class="drawer" role="dialog" aria-modal="true" aria-label="Suggestions de réponse" transition:fly={{ y: 60, duration: 260 }}>
+    <button type="button" class="grab" aria-label="Fermer" onclick={() => (drawerOpen = false)}><span></span></button>
+    <p class="drawer-title">Suggestions</p>
+    {#if options.length && canAct}
+      <ol class="choices">
+        {#each options as option, i (option)}
+          <li>
+            <button type="button" onclick={() => choose(option)}>
+              <span class="key">{i + 1}</span>
+              <span>{option}</span>
+            </button>
+          </li>
+        {/each}
+      </ol>
+    {:else}
+      <p class="drawer-empty">
+        {game.busy ? "Le narrateur parle encore…" : "Pas de suggestion pour ce moment : écrivez ce que vous faites."}
+      </p>
+    {/if}
+    <div class="end-row">
+      {#if confirmFinish}
+        <span>Clore la partie et écrire son résumé ?</span>
+        <button type="button" class="link" onclick={() => (confirmFinish = false)}>Non</button>
+        <button type="button" class="link danger" disabled={game.busy} onclick={() => { drawerOpen = false; onfinish(); }}>Oui, terminer</button>
+      {:else}
+        <button type="button" class="link" disabled={game.busy} onclick={() => (confirmFinish = true)}>Terminer la partie</button>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 {#if menuOpen}
   <GameMenu {game} bind:tab={menuTab} onclose={() => (menuOpen = false)} />
@@ -754,6 +889,130 @@
     min-height: 0;
     border-left: 1px solid var(--lf-border);
     background: var(--lf-surface);
+  }
+  .story-wrap {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .read-on {
+    position: absolute;
+    left: 50%;
+    bottom: var(--lf-space-3);
+    translate: -50% 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 0 var(--lf-space-5);
+    border: 0;
+    border-radius: var(--lf-radius-pill);
+    background: var(--lf-text);
+    color: var(--lf-surface);
+    font-family: var(--lf-font-label);
+    font-size: 1rem;
+    font-weight: 700;
+    box-shadow: var(--lf-shadow);
+    cursor: pointer;
+  }
+  .free .ideas {
+    position: relative;
+    display: inline-flex;
+    width: auto;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: none;
+    min-width: 46px;
+    padding: 0 10px;
+    border: 1px solid var(--lf-border-strong);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface);
+    color: var(--lf-accent);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .free .ideas .count {
+    font-family: var(--lf-font-label);
+    font-weight: 700;
+  }
+  .free .ideas.fresh {
+    border-color: var(--lf-accent);
+    background: var(--lf-accent-soft);
+    animation: ideas-pulse 1.4s var(--lf-ease) 2;
+  }
+  @keyframes ideas-pulse {
+    50% {
+      box-shadow: 0 0 0 5px var(--lf-accent-soft);
+    }
+  }
+  .drawer-veil {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgb(0 0 0 / 0.35);
+  }
+  .drawer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 41;
+    display: grid;
+    gap: var(--lf-space-3);
+    max-height: 75dvh;
+    overflow-y: auto;
+    padding: 0 var(--lf-space-4) calc(var(--lf-space-4) + env(safe-area-inset-bottom));
+    border-radius: var(--lf-radius-xl) var(--lf-radius-xl) 0 0;
+    background: var(--lf-surface-raised);
+    color: var(--lf-text);
+    box-shadow: var(--lf-shadow-lg);
+  }
+  .grab {
+    justify-self: center;
+    display: grid;
+    place-items: center;
+    width: 80px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .grab span {
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--lf-border-strong);
+  }
+  .drawer-title {
+    font-family: var(--lf-font-label);
+    font-size: var(--lf-text-sm);
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--lf-text-dim);
+  }
+  .drawer .choices button {
+    min-height: 52px;
+    align-items: center;
+    padding: var(--lf-space-3) var(--lf-space-4);
+    line-height: 1.35;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .drawer .choices button:hover {
+    transform: none;
+  }
+  .drawer-empty {
+    color: var(--lf-text-dim);
+    font-family: var(--lf-font-story);
+    font-style: italic;
+  }
+  .drawer .end-row {
+    justify-content: center;
+    padding-top: var(--lf-space-2);
   }
   .story {
     flex: 1;
@@ -1157,23 +1416,6 @@
       gap: var(--lf-space-2);
       padding: var(--lf-space-3) var(--lf-space-3) calc(var(--lf-space-2) + env(safe-area-inset-bottom));
     }
-    .choices {
-      gap: 6px;
-      max-height: 34dvh;
-      overflow-y: auto;
-    }
-    .choices button {
-      padding: 0.6rem var(--lf-space-3);
-      font-size: 0.98rem;
-      line-height: 1.35;
-      -webkit-tap-highlight-color: transparent;
-    }
-    .choices button:hover {
-      transform: none;
-    }
-    .actions:focus-within .choices {
-      display: none;
-    }
     .free input {
       min-height: 46px;
       font-size: 16px; /* sous 16 px, Safari iOS zoome sur le champ */
@@ -1184,12 +1426,6 @@
     .roll-btn {
       width: 100%;
       min-height: 48px;
-    }
-    .end-row {
-      justify-content: center;
-    }
-    .actions:focus-within .end-row {
-      display: none;
     }
   }
 </style>
