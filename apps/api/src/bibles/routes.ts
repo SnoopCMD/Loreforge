@@ -307,8 +307,9 @@ bibles.delete("/:id", async (c) => {
     .bind(id)
     .all<{ id: string }>();
 
-  // Enfants d'abord (canon_proposals, session_acts, session_members et
-  // session_invites référencent tous game_sessions).
+  // Enfants d'abord (canon_proposals, session_acts, session_chapters,
+  // book_shares, session_members et session_invites référencent tous
+  // game_sessions).
   await c.env.DB.batch([
     c.env.DB.prepare(
       `DELETE FROM writing_messages WHERE writing_id IN
@@ -320,6 +321,14 @@ bibles.delete("/:id", async (c) => {
     c.env.DB.prepare(`DELETE FROM canon_proposals WHERE bible_id = ?`).bind(id),
     c.env.DB.prepare(
       `DELETE FROM session_acts WHERE session_id IN
+         (SELECT id FROM game_sessions WHERE bible_id = ?)`,
+    ).bind(id),
+    c.env.DB.prepare(
+      `DELETE FROM session_chapters WHERE session_id IN
+         (SELECT id FROM game_sessions WHERE bible_id = ?)`,
+    ).bind(id),
+    c.env.DB.prepare(
+      `DELETE FROM book_shares WHERE session_id IN
          (SELECT id FROM game_sessions WHERE bible_id = ?)`,
     ).bind(id),
     c.env.DB.prepare(

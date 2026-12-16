@@ -2,13 +2,17 @@
   import { untrack } from "svelte";
   import {
     ApiError,
+    createBookShare,
     cutChapter,
     editChapter,
     getBible,
     getBook,
+    getBookShare,
     getBookTranscript,
     getSessionState,
     proposeChapters,
+    publicBookUrl,
+    revokeBookShare,
     saveChapterCuts,
     type Book,
     type BookEntry,
@@ -16,6 +20,7 @@
   } from "../lib/api";
   import { openStream } from "../lib/play/stream";
   import { narrationHtml } from "../lib/play/text";
+  import { bookMarkdown, chapterHtml, downloadText, fileSlug, shareLink } from "../lib/book";
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
   import Icon from "../lib/ui/Icon.svelte";
@@ -57,13 +62,55 @@
   const current = $derived(typeof selected === "number" ? (chapters[selected] ?? null) : null);
   const openCount = $derived(book ? book.total - book.open_start : 0);
 
-  /** Texte de chapitre : paragraphes, et « * * * » en séparateur de scène. */
-  function chapterHtml(md: string): string {
-    return md
-      .trim()
-      .split(/\n{2,}/)
-      .map((p) => (/^\s*((\*\s*){3,}|-{3,}|⁂)\s*$/.test(p) ? `<p class="sep">⁂</p>` : narrationHtml(p)))
-      .join("");
+  // ── Partage et export ──
+  let shareOpen = $state(false);
+  let shareToken = $state<string | null | undefined>(undefined);
+  let shareNote = $state<string | null>(null);
+  let sharing = $state(false);
+  const written = $derived(chapters.filter((c) => c.text_md).length);
+  const bookTitle = $derived(title || "Le livre de la partie");
+
+  async function toggleShare() {
+    shareOpen = !shareOpen;
+    shareNote = null;
+    if (shareOpen && host && shareToken === undefined) {
+      shareToken = await getBookShare(sessionId).catch(() => null);
+    }
+  }
+
+  async function createLink() {
+    sharing = true;
+    try {
+      shareToken = await createBookShare(sessionId);
+      await sendLink();
+    } catch (err) {
+      shareNote = message(err);
+    } finally {
+      sharing = false;
+    }
+  }
+
+  async function sendLink() {
+    if (!shareToken) return;
+    const result = await shareLink(publicBookUrl(shareToken), bookTitle);
+    shareNote = result === "copied" ? "Lien copié." : result === "failed" ? "Copiez le lien ci-dessus." : null;
+  }
+
+  async function revokeLink() {
+    sharing = true;
+    try {
+      await revokeBookShare(sessionId);
+      shareToken = null;
+      shareNote = "Lien révoqué : il ne mène plus nulle part.";
+    } catch (err) {
+      shareNote = message(err);
+    } finally {
+      sharing = false;
+    }
+  }
+
+  function exportMarkdown() {
+    downloadText(`${fileSlug(bookTitle)}.md`, bookMarkdown(bookTitle, chapters));
   }
 
   function pick(target: number | "open") {
@@ -255,12 +302,46 @@
         {#if host && book && book.total > 0}
           <Button variant="ghost" onclick={() => startCut()}><Icon name="scissors" size={16} /> Découper</Button>
         {/if}
+        {#if book && chapters.length}
+          <Button variant="ghost" aria-expanded={shareOpen} onclick={toggleShare}><Icon name="share" size={16} /> Partager</Button>
+        {/if}
         <Button variant="secondary" href={`#/partie/${sessionId}`}>{finished ? "Fin de partie" : "Reprendre la partie"}</Button>
       {/if}
     </div>
   </header>
 
   {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+  {#if shareOpen && mode === "read"}
+    <section class="share" aria-label="Partager le livre">
+      {#if host}
+        <div class="share-block">
+          <h3>Lien de lecture</h3>
+          <p class="dim">Toute personne qui a le lien lit les chapitres écrits, sans compte. Les échanges de jeu restent privés.</p>
+          {#if shareToken === undefined}
+            <Thinking text="…" />
+          {:else if shareToken}
+            <div class="share-row">
+              <input readonly value={publicBookUrl(shareToken)} aria-label="Lien public du livre" onfocus={(e) => e.currentTarget.select()} />
+              <Button onclick={sendLink}><Icon name="share" size={16} /> Partager</Button>
+            </div>
+            <button type="button" class="link danger" disabled={sharing} onclick={revokeLink}>Révoquer le lien</button>
+          {:else}
+            <Button loading={sharing} onclick={createLink}><Icon name="share" size={16} /> Créer un lien de lecture</Button>
+          {/if}
+        </div>
+      {/if}
+      <div class="share-block">
+        <h3>Exporter</h3>
+        <p class="dim">{written ? `${written} chapitre${written > 1 ? "s" : ""} écrit${written > 1 ? "s" : ""} sur ${chapters.length}.` : "Aucun chapitre écrit pour l'instant."}</p>
+        <div class="row">
+          <Button variant="secondary" disabled={!written} onclick={exportMarkdown}><Icon name="download" size={16} /> Texte (.md)</Button>
+          <Button variant="secondary" disabled={!written} onclick={() => print()}><Icon name="book" size={16} /> Imprimer / PDF</Button>
+        </div>
+      </div>
+      {#if shareNote}<p class="share-note" role="status">{shareNote}</p>{/if}
+    </section>
+  {/if}
 
   {#if !book && !error}
     <Thinking text="Ouverture du livre…" />
@@ -437,7 +518,106 @@
   {/if}
 </div>
 
+<!-- Ce que l'impression (et donc « Enregistrer en PDF ») montre : tout le livre. -->
+<div class="print-all" aria-hidden="true">
+  <h1>{bookTitle}</h1>
+  {#each chapters as c (c.chapter_index)}
+    {#if c.text_md}
+      <section>
+        <p class="label">Chapitre {c.chapter_index + 1}</p>
+        <h2>{c.title}</h2>
+        <div class="story">{@html chapterHtml(c.text_md)}</div>
+      </section>
+    {/if}
+  {/each}
+</div>
+
 <style>
+  .print-all {
+    display: none;
+  }
+  @media print {
+    :global(body *) {
+      visibility: hidden;
+    }
+    .print-all,
+    .print-all :global(*) {
+      visibility: visible;
+    }
+    .print-all {
+      display: block;
+      position: absolute;
+      inset: 0 0 auto 0;
+      color: #000;
+      background: #fff;
+    }
+    .print-all h1 {
+      font-family: var(--lf-font-display);
+      text-transform: uppercase;
+      font-size: 2.4rem;
+      margin: 30vh 0 0;
+      text-align: center;
+    }
+    .print-all section {
+      break-before: page;
+    }
+    .print-all .story {
+      font-size: 12pt;
+      line-height: 1.55;
+    }
+  }
+  .share {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: var(--lf-space-6);
+    margin-top: var(--lf-space-6);
+    padding: var(--lf-space-5);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface);
+  }
+  .share h3 {
+    margin: 0 0 var(--lf-space-1);
+    font-family: var(--lf-font-label);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .share-block {
+    display: grid;
+    gap: var(--lf-space-3);
+    justify-items: start;
+    align-content: start;
+  }
+  .share-block p {
+    margin: 0;
+    font-size: var(--lf-text-sm);
+  }
+  .share-row {
+    display: flex;
+    gap: var(--lf-space-2);
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .share-row input {
+    flex: 1;
+    min-width: 12rem;
+    font: inherit;
+    font-size: var(--lf-text-sm);
+    color: inherit;
+    background: var(--lf-bg);
+    border: 1px solid var(--lf-border);
+    border-radius: var(--lf-radius-md);
+    padding: var(--lf-space-2) var(--lf-space-3);
+  }
+  .share-note {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: var(--lf-text-sm);
+    color: var(--lf-accent);
+  }
+  .link.danger {
+    color: var(--lf-danger, #b3261e);
+  }
   .book {
     max-width: 1120px;
     margin: 0 auto;

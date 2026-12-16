@@ -13,7 +13,7 @@ export interface ChapterRow {
 }
 
 /** Plafond de sortie d'un chapitre : la narration entière, réécrite. */
-export const MAX_CHAPTER_TOKENS = 32000;
+export const MAX_CHAPTER_TOKENS = 64000;
 
 /** Titre nettoyé (une ligne, 120 caractères), ou null s'il est inutilisable. */
 export function cleanTitle(value: unknown): string | null {

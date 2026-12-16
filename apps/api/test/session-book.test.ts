@@ -11,6 +11,7 @@ import {
   mockAnthropicText,
 } from "./anthropic-mock";
 import { normalizePlan } from "../src/sessions/book";
+import { buildChapterMessage } from "../src/sessions/prompt";
 
 const BASE = "http://loreforge.test";
 
@@ -249,6 +250,57 @@ describe("livre de la partie", () => {
       .bind(sessionId)
       .first<{ n: number }>();
     expect(left?.n).toBe(0);
+  });
+
+  it("partage : lien public des seuls chapitres écrits, révocable, purgé avec l'univers", async () => {
+    const { cookie, sessionId } = await playingSession("livre-share@example.com");
+    await seedTurns(sessionId, 4);
+    const base = `/api/sessions/${sessionId}/book`;
+    await send(cookie, "PUT", `${base}/cuts`, {
+      chapters: [{ turn_end: 4, title: "Le premier cours" }, { turn_end: 8 }],
+    });
+    await send(cookie, "PATCH", `${base}/chapters/0`, { text_md: "Texte du cours." });
+
+    expect(await (await get(cookie, `${base}/share`)).json()).toEqual({ token: null });
+    const { token } = (await (await send(cookie, "POST", `${base}/share`)).json()) as { token: string };
+    expect(token).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+    // Idempotent : le même lien revient.
+    expect(await (await send(cookie, "POST", `${base}/share`)).json()).toEqual({ token });
+
+    // Sans cookie : lisible, et seulement ce qui est écrit.
+    const pub = await SELF.fetch(`${BASE}/api/books/${token}`);
+    expect(pub.status).toBe(200);
+    const book = (await pub.json()) as { title: string; chapters: Array<{ title: string; text_md: string }> };
+    expect(book.title).toBe("Les Mondes Fêlés");
+    expect(book.chapters).toEqual([{ chapter_index: 0, title: "Le premier cours", text_md: "Texte du cours." }]);
+    expect(JSON.stringify(book)).not.toContain("saisie");
+
+    await send(cookie, "DELETE", `${base}/share`);
+    expect((await SELF.fetch(`${BASE}/api/books/${token}`)).status).toBe(404);
+    expect((await SELF.fetch(`${BASE}/api/books/pas-un-jeton`)).status).toBe(404);
+
+    // Supprimer l'univers emporte la partie, son livre et son lien.
+    await send(cookie, "POST", `${base}/share`);
+    const { bible_id } = (await (await get(cookie, `/api/sessions/${sessionId}/state`)).json()) as {
+      bible_id: string;
+    };
+    expect((await send(cookie, "DELETE", `/api/bibles/${bible_id}`)).status).toBe(200);
+    const left = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM session_chapters WHERE session_id = ?1)
+            + (SELECT COUNT(*) FROM book_shares WHERE session_id = ?1) AS n`,
+    )
+      .bind(sessionId)
+      .first<{ n: number }>();
+    expect(left?.n).toBe(0);
+  });
+
+  it("la commande d'écriture fixe une longueur au moins égale à la source", () => {
+    const entries = [
+      { index: 0, role: "user" as const, text: "un deux trois" },
+      { index: 1, role: "assistant" as const, text: Array(500).fill("mot").join(" ") },
+    ];
+    const prompt = buildChapterMessage({ number: 1, title: "T", characterName: null, entries, previousTail: null });
+    expect(prompt).toContain("environ 600 mots, jamais moins de 500");
   });
 
   it("normalizePlan ignore les coupes à rebours ou hors plage", () => {
