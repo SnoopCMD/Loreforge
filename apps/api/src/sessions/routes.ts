@@ -10,6 +10,7 @@ import { parsePalette, serializePalette } from "../bibles/palette";
 import { loreKvPrefix, normalizeTrame, sessionKvKey } from "./do";
 import { composeTrame, suggestTrames } from "./trame";
 import { purgeSessionAudio } from "../tts/cartesia";
+import { generateShareToken } from "./public-book";
 import {
   generateInviteCode,
   INVITE_MAX_USES,
@@ -746,6 +747,36 @@ function bookCall(path: string, opts: { host?: boolean; query?: string[] } = {})
 }
 
 sessions.get("/:id/book", bookCall("/book"));
+
+// Lien public de lecture : l'hôte le crée (ou retrouve l'existant), le révoque.
+sessions.get("/:id/book/share", async (c) => {
+  const found = await access(c, { host: true });
+  if (denied(found)) return found;
+  const row = await c.env.DB.prepare(`SELECT token FROM book_shares WHERE session_id = ?`)
+    .bind(found.row.id)
+    .first<{ token: string }>();
+  return c.json({ token: row?.token ?? null });
+});
+sessions.post("/:id/book/share", async (c) => {
+  const found = await access(c, { host: true });
+  if (denied(found)) return found;
+  await c.env.DB.prepare(
+    `INSERT INTO book_shares (token, session_id, created_at) VALUES (?, ?, ?)
+     ON CONFLICT(session_id) DO NOTHING`,
+  )
+    .bind(generateShareToken(), found.row.id, Date.now())
+    .run();
+  const row = await c.env.DB.prepare(`SELECT token FROM book_shares WHERE session_id = ?`)
+    .bind(found.row.id)
+    .first<{ token: string }>();
+  return c.json({ token: row!.token });
+});
+sessions.delete("/:id/book/share", async (c) => {
+  const found = await access(c, { host: true });
+  if (denied(found)) return found;
+  await c.env.DB.prepare(`DELETE FROM book_shares WHERE session_id = ?`).bind(found.row.id).run();
+  return c.json({ token: null });
+});
 sessions.get("/:id/book/transcript", bookCall("/book/transcript", { query: ["start", "end"] }));
 sessions.post("/:id/book/cut", bookCall("/book/cut", { host: true }));
 sessions.put("/:id/book/cuts", bookCall("/book/cuts", { host: true }));
@@ -788,6 +819,9 @@ sessions.delete("/:id", async (c) => {
       row.id,
     ),
     c.env.DB.prepare(`DELETE FROM session_chapters WHERE session_id = ?`).bind(
+      row.id,
+    ),
+    c.env.DB.prepare(`DELETE FROM book_shares WHERE session_id = ?`).bind(
       row.id,
     ),
     c.env.DB.prepare(`DELETE FROM session_invites WHERE session_id = ?`).bind(

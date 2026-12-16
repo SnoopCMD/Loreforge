@@ -900,6 +900,13 @@ export interface BookEntry {
   text: string;
 }
 
+/** Nombre de mots de la narration du MJ (cible de longueur d'un chapitre). */
+export function narrationWords(entries: BookEntry[]): number {
+  return entries
+    .filter((e) => e.role === "assistant")
+    .reduce((n, e) => n + (e.text.match(/\S+/g)?.length ?? 0), 0);
+}
+
 function transcriptOf(entries: BookEntry[], clip?: number): string {
   return entries
     .map((e) => {
@@ -927,6 +934,10 @@ export function buildChapterMessage(input: {
   const hero = input.characterName
     ? `Le personnage du joueur s'appelle ${input.characterName}.`
     : "Le joueur incarne le personnage principal ; nomme-le comme la partie l'a nommé.";
+  const source = narrationWords(input.entries);
+  // Le modèle condense spontanément : on lui donne un chiffre. La source est
+  // un plancher, le roman ajoute ce que la table laissait implicite.
+  const target = Math.max(400, Math.round(source * 1.2));
   const before = input.previousTail
     ? `Fin du chapitre précédent, pour la continuité (ne la réécris pas) :
 <<<
@@ -946,9 +957,13 @@ TRANSCRIPTION>>>
 
 - ${hero}
 - Roman à la troisième personne, au passé, dans le ton de cet univers.
-- Ce n'est PAS un résumé : garde chaque scène, dans l'ordre, avec la même
-  ampleur que la narration d'origine. Reprends les descriptions, développe-les
-  si besoin, garde les dialogues (en les polissant) et leurs répliques.
+- Ce n'est PAS un résumé : garde chaque scène, chaque échange, dans l'ordre.
+  Reprends les descriptions et développe-les, garde les dialogues (en les
+  polissant) avec toutes leurs répliques, donne le temps aux silences et aux
+  transitions.
+- Longueur : environ ${target} mots, jamais moins de ${source} (c'est la
+  longueur de la narration d'origine). Un chapitre plus court que sa source a
+  perdu de l'histoire : c'est un échec.
 - Les actions et paroles du joueur deviennent les gestes et les répliques du
   personnage, sans jamais citer le joueur.
 - Rien de la mécanique : pas de dés, de jets, de seuils, de Souffle, d'options
@@ -978,16 +993,24 @@ Elle doit devenir un livre : propose son découpage en chapitres.
 ${transcriptOf(input.entries, 700)}
 TRANSCRIPTION>>>
 
-- Un chapitre = une unité de récit : une journée, un lieu, un épisode (un cours,
-  un voyage, une rencontre décisive). Coupe sur une vraie rupture : changement
-  de lieu ou de moment, fin d'une scène, révélation.
-- Pas de chapitre minuscule : quelques échanges au moins, sauf si l'histoire
-  le demande.
+- Un chapitre de roman, pas une scène : un grand épisode complet (une journée,
+  un cours entier, un voyage, une enquête), qui contient en général plusieurs
+  scènes. Coupe seulement sur une vraie rupture : changement de jour ou de
+  lieu majeur, fin d'un épisode, révélation qui relance l'histoire.
+- Des chapitres longs : vise ${chapterHint(input.entries.length)}. Dans le
+  doute, ne coupe pas : mieux vaut trop peu de chapitres que trop.
 - Chaque chapitre se termine APRÈS une entrée MJ : donne son numéro dans
   end_after. Les numéros commencent à ${input.firstIndex} et croissent.
 - Si la fin de la transcription est en pleine scène, ne la mets dans aucun
   chapitre : elle restera ouverte.
 - Un titre court et évocateur par chapitre, sans numéro, en français.`;
+}
+
+function chapterHint(entries: number): string {
+  const exchanges = Math.round(entries / 2);
+  const count = Math.max(1, Math.round(exchanges / 20));
+  return `une vingtaine d'échanges (joueur + MJ) par chapitre, de 12 à 35 selon
+  l'histoire — soit environ ${count} chapitre${count > 1 ? "s" : ""} pour ces ${exchanges} échanges`;
 }
 
 export const CHAPTER_PLAN_SCHEMA = {

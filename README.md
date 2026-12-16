@@ -42,6 +42,10 @@ n'est pas un acte : l'acte borne la mémoire du MJ, le chapitre borne le récit
 (table `session_chapters`). On clôt un chapitre en jeu (bouton, ou suggestion à
 chaque fin de scène), ou après coup en mode « Découper », où le MJ peut
 proposer un découpage de toute une partie déjà jouée.
+L'hôte peut créer un lien de lecture public (`#/livre/:jeton`, table
+`book_shares`, révocable) qui montre les chapitres écrits sans compte ; le
+livre s'exporte aussi en Markdown ou s'imprime (et donc en PDF), un chapitre
+par page.
 
 Sans connexion Cloudflare, `npx wrangler dev -c apps/api/wrangler.test.jsonc`
 sert l'API et les deux fronts sans les bindings distants (pas de RAG ni d'IA

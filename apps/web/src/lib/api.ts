@@ -1147,3 +1147,20 @@ export const proposeChapters = (id: string) =>
     `/sessions/${id}/book/propose`,
     { method: "POST" },
   );
+
+export const getBookShare = async (id: string) =>
+  (await request<{ token: string | null }>(`/sessions/${id}/book/share`)).token;
+export const createBookShare = async (id: string) =>
+  (await request<{ token: string }>(`/sessions/${id}/book/share`, { method: "POST" })).token;
+export const revokeBookShare = (id: string) => request<{ token: null }>(`/sessions/${id}/book/share`, { method: "DELETE" });
+
+export interface PublicBook {
+  title: string;
+  character_name: string | null;
+  finished: boolean;
+  chapters: Array<{ chapter_index: number; title: string; text_md: string }>;
+}
+export const getPublicBook = (token: string) => request<PublicBook>(`/books/${encodeURIComponent(token)}`);
+
+/** Adresse publique d'un livre partagé. */
+export const publicBookUrl = (token: string) => `${location.origin}/v2/#/livre/${token}`;

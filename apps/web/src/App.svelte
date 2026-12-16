@@ -14,6 +14,7 @@
   import Play from "./routes/Play.svelte";
   import Games from "./routes/Games.svelte";
   import Book from "./routes/Book.svelte";
+  import PublicBook from "./routes/PublicBook.svelte";
   import NewGame from "./routes/NewGame.svelte";
   import DesignSystem from "./routes/DesignSystem.svelte";
 
@@ -29,6 +30,8 @@
   const openingId = $derived(launchMatch?.[2] ?? null);
   const playId = $derived(route.path.match(/^\/partie\/([^/]+)$/)?.[1] ?? null);
   // #/partie/:id/livre → le livre de la partie (chapitres romancés).
+  // #/livre/:jeton → un livre partagé, lisible sans compte.
+  const sharedBook = $derived(route.path.match(/^\/livre\/([^/]+)$/)?.[1] ?? null);
   const bookId = $derived(route.path.match(/^\/partie\/([^/]+)\/livre$/)?.[1] ?? null);
 
   void refreshUser();
@@ -37,7 +40,7 @@
   // de connexion, une fois connecté, renvoie vers l'accueil.
   $effect(() => {
     if (auth.user === undefined) return;
-    if (!auth.user && !PUBLIC.has(route.path)) go("/connexion");
+    if (!auth.user && !PUBLIC.has(route.path) && !sharedBook) go("/connexion");
     if (auth.user && route.path === "/connexion") go("/");
   });
 </script>
@@ -45,7 +48,9 @@
 <UpdateNotice />
 <IosInstallHelp />
 
-{#if auth.user === undefined}
+{#if sharedBook}
+  {#key sharedBook}<PublicBook token={sharedBook} />{/key}
+{:else if auth.user === undefined}
   <div class="splash" aria-busy="true" aria-label="Chargement"><Logo size={40} /></div>
 {:else if auth.user && playId}
   {#key playId}<Play id={playId} />{/key}

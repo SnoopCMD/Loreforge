@@ -14,6 +14,7 @@ import { sheetRoutes } from "./characters/sheet-routes";
 import { characters } from "./characters/routes";
 import { sessions } from "./sessions/routes";
 import { tts } from "./tts/routes";
+import { publicBooks } from "./sessions/public-book";
 
 export { GameSession } from "./sessions/do";
 
@@ -33,6 +34,8 @@ app.route("/api/bibles", writing);
 app.route("/api/bibles", bibles);
 app.route("/api/characters", characters);
 app.route("/api/sessions", sessions);
+// Sans compte : un livre partagé se lit par son seul lien.
+app.route("/api/books", publicBooks);
 app.route("/api/tts", tts);
 
 // Hors /api : front statique via le binding ASSETS (en prod le runtime sert
