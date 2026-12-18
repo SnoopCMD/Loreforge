@@ -8,6 +8,7 @@ import {
   installAnthropicMock,
   lastAnthropicRequest,
   mockAnthropicScene,
+  mockAnthropicSceneWithPause,
   mockAnthropicStream,
   mockAnthropicText,
   unmockedAnthropicCalls,
@@ -398,4 +399,20 @@ describe("saga — le livre continue d'un épisode à l'autre", () => {
     expect(writeAsk).toContain("chapitre 3, « Chapitre 3 »");
     expect(writeAsk).toContain("Le professeur Sorel ferma la porte du labo derrière eux.");
   });
+});
+
+describe("le flux reste vivant pendant toute la narration", () => {
+  // Le signe de vie s'arrêtait au premier mot du MJ. Or entre la narration et
+  // scene_update, le modèle peut se taire longtemps (réflexion, puis la scène
+  // elle-même, jamais relayée) : au-delà de 20 s, le client coupait le tour —
+  // « Le narrateur s'est interrompu » sur la scène 1 d'une suite.
+  it("bat aussi dans les silences qui suivent les premiers mots", async () => {
+    const { cookie, id } = await soloSession("battement-long@example.com");
+    mockAnthropicSceneWithPause(["Un an a passé. "], scene(), 6000);
+    const flux = await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    const premierMot = flux.indexOf("event: narration");
+    expect(premierMot).toBeGreaterThan(-1);
+    expect(flux.indexOf(": attente du narrateur", premierMot)).toBeGreaterThan(premierMot);
+    expect(flux).toContain("event: done");
+  }, 20_000);
 });

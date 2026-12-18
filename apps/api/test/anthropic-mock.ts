@@ -248,6 +248,32 @@ export function mockAnthropicScene(
   queue.push(() => sceneSseResponse(deltas, opts.raw ?? JSON.stringify(scene), opts.id ?? "toolu_test", opts.chunks ?? 3));
 }
 
+/**
+ * Comme mockAnthropicScene, mais le flux marque une PAUSE après la narration :
+ * le modèle réfléchit (ou écrit la scène, jamais relayée au client) avant
+ * scene_update. C'est dans ce silence que le client coupait le tour.
+ */
+export function mockAnthropicSceneWithPause(deltas: string[], scene: unknown, pauseMs: number): void {
+  queue.push(() => {
+    const full = sceneSseResponse(deltas, JSON.stringify(scene), "toolu_pause", 3);
+    return new Response(
+      new ReadableStream({
+        async start(controller) {
+          const text = await full.text();
+          // Coupure juste avant le bloc d'outil.
+          const cut = text.indexOf("event: content_block_stop");
+          const enc = new TextEncoder();
+          controller.enqueue(enc.encode(text.slice(0, cut)));
+          await new Promise((r) => setTimeout(r, pauseMs));
+          controller.enqueue(enc.encode(text.slice(cut)));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    );
+  });
+}
+
 function sceneSseResponse(deltas: string[], json: string, id: string, chunks: number): Response {
   const ev = (type: string, data: unknown) =>
     `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;

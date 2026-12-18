@@ -2600,17 +2600,22 @@ export class GameSession extends DurableObject<Env> {
     };
     // Le signe de vie sert le flux SSE du solo ; à une table, personne ne
     // tient de flux (le socket a son propre battement).
-    const signeDeVie = () =>
-      table
-        ? Promise.resolve()
-        : writer.write(encoder.encode(`: attente du narrateur\n\n`));
+    // Dernière écriture sur le flux : le battement ne parle que dans les
+    // silences. Il ne s'arrête plus au premier mot — entre la narration et
+    // scene_update, le modèle peut réfléchir puis écrire la scène (jamais
+    // relayée au client) bien plus de 20 s, et le client coupait le tour.
+    let derniereEcriture = 0;
+    const signeDeVie = () => {
+      if (table) return Promise.resolve();
+      derniereEcriture = Date.now();
+      return writer.write(encoder.encode(`: attente du narrateur\n\n`));
+    };
     // Un seul geste, deux transports : le SSE pour l'auteur du tour (qui tient
     // la requête ouverte) et le WebSocket pour le reste de la table. L'auteur
     // est exclu de la diffusion, sinon il verrait tout en double s'il a aussi
     // un socket ouvert.
     const send = (event: string, data: unknown) => {
-      // Le flux parle : plus besoin de le tenir éveillé à la main.
-      stopBattement();
+      derniereEcriture = Date.now();
       if (table) {
         // Tout le monde, l'auteur du tour compris : un seul chemin.
         this.broadcast(event, data);
@@ -2631,8 +2636,9 @@ export class GameSession extends DurableObject<Env> {
       // mot du MJ. C'est tout l'intervalle de réflexion qui n'était pas couvert.
       await signeDeVie();
       battement = setInterval(() => {
+        if (Date.now() - derniereEcriture < FIRST_TOKEN_HEARTBEAT_MS) return;
         void signeDeVie().catch(() => {});
-      }, FIRST_TOKEN_HEARTBEAT_MS);
+      }, FIRST_TOKEN_HEARTBEAT_MS / 2);
 
       // Un socket qui arrive maintenant reçoit l'état, puis ce tour d'ici.
       if (table) this.turnStartSeq = this.seq + 1;
