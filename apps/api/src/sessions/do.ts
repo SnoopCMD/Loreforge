@@ -2630,6 +2630,11 @@ export class GameSession extends DurableObject<Env> {
     // Une lecture ratée ne bloque pas le tour : tout revient alors à l'acteur.
     const seated = await this.seatedRoster(meta).catch((): SeatedCharacter[] => []);
 
+    // Trace de la scène 1 dans KV (lisible hors du Worker) : « started » sans
+    // « done » ni « error » dit un flux mort en silence, que le joueur voit
+    // comme une simple interruption.
+    if (becomePlaying) await this.traceGeneration(meta.sessionId, { phase: "started" });
+
     try {
       // Le tout premier octet part AVANT l'appel au modèle : le client arme son
       // timeout dès les en-têtes, or rien ne lui parvenait jusqu'au premier
@@ -3073,6 +3078,7 @@ export class GameSession extends DurableObject<Env> {
       // Les actions résolues sont désormais dans l'histoire.
       await this.ctx.storage.delete("resolving_actions");
 
+      if (becomePlaying) await this.traceGeneration(meta.sessionId, { phase: "done" });
       await send("done", {
         turn: state.turn_count,
         souffle: me.souffle,
@@ -3112,6 +3118,13 @@ export class GameSession extends DurableObject<Env> {
     } catch (err) {
       console.error(`[game-session] génération ${meta.sessionId} :`, err);
       failed = true;
+      await this.traceGeneration(meta.sessionId, {
+        phase: "error",
+        ...failureReason(err),
+        name: err instanceof Error ? err.name : null,
+        stack: err instanceof Error ? (err.stack ?? "").slice(0, 1500) : null,
+        becomePlaying,
+      });
       try {
         // La RAISON voyage avec l'erreur. Sans elle, une clé absente, un quota
         // dépassé et une coupure réseau donnent au joueur le même bandeau
@@ -4232,6 +4245,23 @@ export class GameSession extends DurableObject<Env> {
    * le préfixe tient ; cache_creation qui repart à chaque tour = il a décroché.
    * À garder avant d'ajouter le multi-joueurs, qui quadruplera les tours.
    */
+  /**
+   * Dernier état d'une génération, gardé une semaine dans KV : les logs du
+   * Worker ne sont pas toujours consultables, KV se lit depuis wrangler.
+   * Best-effort : une trace ratée ne doit jamais faire échouer un tour.
+   */
+  private async traceGeneration(sessionId: string, data: Record<string, unknown>): Promise<void> {
+    try {
+      await this.env.CACHE.put(
+        `diag:gen:${sessionId}`,
+        JSON.stringify({ at: new Date().toISOString(), ...data }),
+        { expirationTtl: 7 * 24 * 3600 },
+      );
+    } catch {
+      // diagnostic seulement
+    }
+  }
+
   private logUsage(label: string, sessionId: string, usage: unknown): void {
     const u = (usage ?? {}) as Record<string, number | undefined>;
     console.log(

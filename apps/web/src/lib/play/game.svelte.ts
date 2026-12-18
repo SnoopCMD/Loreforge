@@ -296,8 +296,8 @@ export class Game {
         done: () => {
           finished = true;
         },
-        error: (e: { error?: string }) => {
-          this.error = new ApiError(e.error ?? "generation_failed", 500).message;
+        error: (e: { error?: string; status?: number | null; reason?: string }) => {
+          this.error = withReason(new ApiError(e.error ?? "generation_failed", 500).message, e);
         },
         journal: (j: Journal) => {
           this.journal = j;
@@ -325,10 +325,21 @@ export class Game {
       this.live = "";
       this.busy = false;
       this.closingAct = false;
-      if (!finished && !this.error) this.error = "Le narrateur s'est interrompu. Relancez votre action.";
+      if (!finished && !this.error) this.error = "Le flux du narrateur s'est coupé avant la fin du tour. Relancez votre action.";
       // Tour raté : on rend les options d'avant pour rejouer.
       if (this.error && this.scene && !this.scene.choices.length && !this.scene.pivot) this.scene = previousScene;
       if (this.state && this.state.status === "setup" && finished) this.state = { ...this.state, status: "playing" };
     }
   }
+}
+
+/**
+ * Le motif technique d'un échec, en petit après le message : sans lui, une clé
+ * absente, un quota dépassé et une requête refusée se ressemblent tous.
+ */
+export function withReason(message: string, e: { status?: number | null; reason?: string }): string {
+  const reason = (e.reason ?? "").trim();
+  if (!reason && !e.status) return message;
+  const detail = [e.status ? String(e.status) : "", reason.slice(0, 160)].filter(Boolean).join(" · ");
+  return `${message} (${detail})`;
 }

@@ -20,7 +20,7 @@ import {
   type TableCharacterState,
   type TableTurnAck,
 } from "../api";
-import { Game, ROLL_ANIMATION_MS } from "./game.svelte";
+import { Game, ROLL_ANIMATION_MS, withReason } from "./game.svelte";
 import { TableSocket } from "./table-socket";
 import { cleanNarration } from "./text";
 
@@ -250,7 +250,7 @@ export class GameTable extends Game {
       case "error":
         this.flushLive();
         this.busy = false;
-        this.error = `${new ApiError((data as { error?: string }).error ?? "generation_failed", 500).message} Les actions du tour sont gardées.`;
+        this.error = `${withReason(new ApiError((data as { error?: string }).error ?? "generation_failed", 500).message, data as { status?: number | null; reason?: string })} Les actions du tour sont gardées.`;
         break;
       case "act_closing":
         this.closingAct = true;
