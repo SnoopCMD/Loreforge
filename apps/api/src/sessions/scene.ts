@@ -27,7 +27,6 @@ import {
   type QuestStatus,
   type QuestUpdate,
 } from "./journal";
-import { SEAT_KEYS } from "./seats";
 
 export const SCENE_TOOL_NAME = "scene_update";
 
@@ -49,7 +48,6 @@ const strList = { type: "array", items: str } as const;
  */
 const seat = {
   type: "string",
-  enum: ["", ...SEAT_KEYS],
   description: "Siège du personnage (J1, J2…) ; vide en solo.",
 } as const;
 
@@ -71,7 +69,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
     // Ordre voulu : le modèle remplit les propriétés dans l'ordre du schéma.
     // Si la sortie est coupée (plafond de tokens), ce sont alors le décor et
     // les éléments cliquables qui manquent — jamais les options ni le jet.
-    required: ["choices", "pivot", "roll", "patch", "location", "present", "hotspots"],
+    required: ["choices", "pivot", "pivot_title", "roll", "patch", "location", "present", "hotspots"],
     properties: {
       choices: {
         type: "array",
@@ -90,30 +88,19 @@ export const SCENE_TOOL: Anthropic.Tool = {
       pivot: {
         type: "array",
         description:
-          "Choix décisif : presque toujours VIDE. Au plus un élément, seulement quand la fiction amène un embranchement qui engage durablement la suite. Si présent, choices est vide.",
+          "Choix décisif : presque toujours VIDE. Seulement quand la fiction amène un embranchement qui engage durablement la suite : alors 2 à 4 voies, toutes jouables et toutes intéressantes, et choices est vide.",
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["title", "options"],
+          required: ["name", "pitch", "action"],
           properties: {
-            title: { type: "string", description: "L'enjeu du choix, en quelques mots." },
-            options: {
-              type: "array",
-              description: "2 à 4 voies, toutes jouables et toutes intéressantes.",
-              items: {
-                type: "object",
-                additionalProperties: false,
-                required: ["name", "pitch", "action"],
-                properties: {
-                  name: { type: "string", description: "Nom court de la voie (un compagnon, un camp, un chemin…)." },
-                  pitch: { type: "string", description: "Une ou deux phrases : ce qu'elle promet, ce qu'elle coûte." },
-                  action: { type: "string", description: "La réponse du joueur s'il la prend : première personne, présent." },
-                },
-              },
-            },
+            name: { type: "string", description: "Nom court de la voie (un compagnon, un camp, un chemin…)." },
+            pitch: { type: "string", description: "Une ou deux phrases : ce qu'elle promet, ce qu'elle coûte." },
+            action: { type: "string", description: "La réponse du joueur s'il la prend : première personne, présent." },
           },
         },
       },
+      pivot_title: { type: "string", description: "L'enjeu du choix décisif en quelques mots ; vide sans choix décisif." },
       roll: {
         type: "array",
         description: "Jet demandé : zéro ou UN élément. Si présent, choices peut être vide.",
@@ -220,7 +207,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
             },
           },
           turn_mode: { type: "string", enum: ["unchanged", "simultaneous", "sequential"] },
-          turn_order: { type: "array", items: { type: "string", enum: [...SEAT_KEYS] } },
+          turn_order: { type: "array", items: { type: "string" }, description: "Sièges (J1, J2…) dans l'ordre de jeu." },
           scene_break: { type: "boolean" },
         },
       },
@@ -326,7 +313,7 @@ export function normalizeScene(input: unknown): Scene {
     if (choices.length >= MAX_GROUPS) break;
   }
 
-  const pivot = normalizePivot(list(raw.pivot)[0]);
+  const pivot = normalizePivot(raw);
 
   const rawRoll = list(raw.roll)[0] as Record<string, unknown> | undefined;
   const roll = rawRoll
@@ -413,9 +400,16 @@ export function normalizeScene(input: unknown): Scene {
 
 const MAX_PIVOT_OPTIONS = 4;
 
-function normalizePivot(input: unknown): Pivot | null {
-  if (!input || typeof input !== "object") return null;
-  const o = input as Record<string, unknown>;
+/**
+ * Les voies sont à plat dans `pivot`, l'enjeu dans `pivot_title`. Les scènes
+ * de la première version, imbriquées (`pivot: [{ title, options }]`), se
+ * lisent encore : elles restent dans l'historique des parties.
+ */
+function normalizePivot(raw: Record<string, unknown>): Pivot | null {
+  const entries = list(raw.pivot);
+  const first = (entries[0] ?? null) as Record<string, unknown> | null;
+  const nested = first && typeof first === "object" && Array.isArray(first.options);
+  const o = nested ? first! : { title: raw.pivot_title, options: entries };
   const options: PivotOption[] = [];
   for (const x of list(o.options)) {
     const v = (x ?? {}) as Record<string, unknown>;
@@ -545,4 +539,39 @@ function closeJson(text: string): string {
   if (inString) out = (escaped ? out.slice(0, -1) : out) + '"';
   out = out.replace(/[\s,:]+$/, "");
   return out + stack.reverse().join("");
+}
+
+/**
+ * Le mode strict compile le schéma en grammaire, et l'API refuse une grammaire
+ * jugée trop grosse (400 « compiled grammar is too large »). Le refus vaut
+ * pour toutes les parties : on le retient pour la vie de l'isolat, et l'outil
+ * repart sans strict — normalizeScene lit déjà une entrée imparfaite.
+ */
+let strictRejected = false;
+
+export function sceneTool(): Anthropic.Tool {
+  return strictRejected ? { ...SCENE_TOOL, strict: false } : SCENE_TOOL;
+}
+
+export function isGrammarRejection(err: unknown): boolean {
+  const status = (err as { status?: unknown })?.status;
+  const message = err instanceof Error ? err.message : String(err);
+  return status === 400 && /grammar/i.test(message);
+}
+
+/** Rejoue l'appel sans strict si l'API a refusé la grammaire du schéma. */
+export async function retryOnGrammar<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (err) {
+    if (strictRejected || !isGrammarRejection(err)) throw err;
+    strictRejected = true;
+    console.error("[scene] grammaire du schéma refusée, outil sans strict :", err);
+    return call();
+  }
+}
+
+/** Pour les tests. */
+export function resetStrictRejection(): void {
+  strictRejected = false;
 }

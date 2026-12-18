@@ -165,8 +165,28 @@ describe("scene_update tronquée", () => {
 
   it("place les options, le choix décisif et le jet en tête du schéma", () => {
     const required = (SCENE_TOOL.input_schema as { required: string[] }).required;
-    expect(required.slice(0, 3)).toEqual(["choices", "pivot", "roll"]);
-    expect(Object.keys(SCENE_TOOL.input_schema.properties as object).slice(0, 3)).toEqual(["choices", "pivot", "roll"]);
+    expect(required.slice(0, 4)).toEqual(["choices", "pivot", "pivot_title", "roll"]);
+    expect(Object.keys(SCENE_TOOL.input_schema.properties as object).slice(0, 4)).toEqual([
+      "choices",
+      "pivot",
+      "pivot_title",
+      "roll",
+    ]);
+  });
+
+  it("garde un schéma assez léger pour la grammaire du mode strict", () => {
+    // L'API refuse une grammaire compilée trop grosse : chaque énumération et
+    // chaque niveau d'objets imbriqués la font grossir.
+    const enums: string[][] = [];
+    const depth = (node: unknown, d = 0): number => {
+      if (!node || typeof node !== "object") return d;
+      const n = node as Record<string, unknown>;
+      if (Array.isArray(n.enum)) enums.push(n.enum as string[]);
+      const here = n.type === "object" ? d + 1 : d;
+      return Math.max(here, ...Object.values(n).map((v) => depth(v, here)));
+    };
+    expect(depth(SCENE_TOOL.input_schema)).toBeLessThanOrEqual(3);
+    expect(enums.some((e) => e.includes("J1"))).toBe(false);
   });
 
   it("récupère les options quelle que soit la coupure après elles", () => {

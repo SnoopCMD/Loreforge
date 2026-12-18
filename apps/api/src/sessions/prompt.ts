@@ -418,7 +418,7 @@ pour le joueur ; c'est lui qui dessine l'écran de jeu.
   décisif est normale. Si le CONTEXTE DU TOUR signale un choix décisif récent,
   pivot reste vide. Dans le doute, laisse-le vide : des choices ordinaires
   valent toujours mieux qu'un choix décisif forcé.
-  Forme : un title (l'enjeu), 2 à 4 options, chacune avec name (court),
+  Forme : pivot_title (l'enjeu), et dans pivot 2 à 4 voies, chacune avec name (court),
   pitch (ce qu'elle promet et ce qu'elle coûte, sans tout dévoiler) et action
   (la réponse du joueur, à la première personne). Toutes les voies doivent
   être jouables et désirables : pas de piège évident ni de « bon » choix.

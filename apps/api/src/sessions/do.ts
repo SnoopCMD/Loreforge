@@ -99,8 +99,9 @@ import {
   normalizeScene,
   renderChoices,
   repairJson,
-  SCENE_TOOL,
   SCENE_TOOL_NAME,
+  retryOnGrammar,
+  sceneTool,
   sceneEvents,
   type Scene,
 } from "./scene";
@@ -1809,17 +1810,17 @@ export class GameSession extends DurableObject<Env> {
     const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
     let summaryMd: string;
     try {
-      const response = await client.messages.create({
+      const response = await retryOnGrammar(async () => client.messages.create({
         model: NARRATION_MODEL,
         output_config: NARRATION_OUTPUT,
         max_tokens: MAX_NARRATION_TOKENS,
         system,
         // Même préfixe que la narration (l'historique contient des tool_use),
         // mais ici on veut du texte, jamais une scène.
-        tools: [SCENE_TOOL],
+        tools: [sceneTool()],
         tool_choice: { type: "none" },
         messages,
-      });
+      }));
       this.logUsage("résumé", meta.sessionId, response.usage);
       summaryMd = response.content
         .filter((block) => block.type === "text")
@@ -2061,15 +2062,15 @@ export class GameSession extends DurableObject<Env> {
 
     try {
       const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
-      const response = await client.messages.create({
+      const response = await retryOnGrammar(async () => client.messages.create({
         model: NARRATION_MODEL,
         output_config: NARRATION_OUTPUT,
         max_tokens: MAX_ACT_SUMMARY_TOKENS,
         system,
-        tools: [SCENE_TOOL],
+        tools: [sceneTool()],
         tool_choice: { type: "none" },
         messages,
-      });
+      }));
       this.logUsage("clôture d'acte", meta.sessionId, response.usage);
       const text = response.content
         .filter((b) => b.type === "text")
@@ -2657,15 +2658,15 @@ export class GameSession extends DurableObject<Env> {
       const client = new Anthropic({
         apiKey: this.env.ANTHROPIC_API_KEY!,
       });
-      const stream = await client.messages.create({
+      const stream = await retryOnGrammar(async () => client.messages.create({
         model: NARRATION_MODEL,
         output_config: NARRATION_OUTPUT,
         max_tokens: MAX_NARRATION_TOKENS,
         system,
-        tools: [SCENE_TOOL],
+        tools: [sceneTool()],
         messages,
         stream: true,
-      });
+      }));
 
       const parser = new GmStreamParser();
       // Les balises d'état du MJ portent sur le personnage qui vient d'agir :
@@ -2959,7 +2960,7 @@ export class GameSession extends DurableObject<Env> {
         !turnEndsOpen(stripGmTags(display))
       ) {
         try {
-          const relance = await client.messages.create(
+          const relance = await retryOnGrammar(async () => client.messages.create(
             {
               model: NARRATION_MODEL,
               output_config: NARRATION_OUTPUT,
@@ -2967,7 +2968,7 @@ export class GameSession extends DurableObject<Env> {
               system,
               // L'historique peut contenir des tool_use : l'outil doit être
               // déclaré, mais la relance attend du texte.
-              tools: [SCENE_TOOL],
+              tools: [sceneTool()],
               tool_choice: { type: "none" },
               messages: [
                 ...messages,
@@ -2976,7 +2977,7 @@ export class GameSession extends DurableObject<Env> {
               ],
             },
             { maxRetries: 0 },
-          );
+          ));
           const clean = stripGmTags(
             relance.content
               .filter((b) => b.type === "text")
@@ -3957,18 +3958,18 @@ export class GameSession extends DurableObject<Env> {
     try {
       await write(`: le romancier écrit\n\n`);
       const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY! });
-      const stream = await client.messages.create({
+      const stream = await retryOnGrammar(async () => client.messages.create({
         model: NARRATION_MODEL,
         output_config: NARRATION_OUTPUT,
         max_tokens: MAX_CHAPTER_TOKENS,
         system: await this.systemBlocks(meta),
         // Mêmes outils que la narration : le préfixe en cache (outils puis
         // prompt système, canon compris) est relu au lieu d'être repayé.
-        tools: [SCENE_TOOL],
+        tools: [sceneTool()],
         tool_choice: { type: "none" },
         messages: [{ role: "user", content }],
         stream: true,
-      });
+      }));
       let raw = "";
       let stopReason: string | null = null;
       for await (const event of stream) {
@@ -4038,7 +4039,7 @@ export class GameSession extends DurableObject<Env> {
     let plan: Array<{ end_after: number; title: string }>;
     try {
       const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
-      const response = await client.messages.create({
+      const response = await retryOnGrammar(async () => client.messages.create({
         model: NARRATION_MODEL,
         output_config: {
           ...NARRATION_OUTPUT,
@@ -4046,7 +4047,7 @@ export class GameSession extends DurableObject<Env> {
         },
         max_tokens: 8000,
         system: await this.systemBlocks(meta),
-        tools: [SCENE_TOOL],
+        tools: [sceneTool()],
         tool_choice: { type: "none" },
         messages: [
           {
@@ -4054,7 +4055,7 @@ export class GameSession extends DurableObject<Env> {
             content: buildChapterPlanMessage({ entries, firstIndex: entries[0].index }),
           },
         ],
-      });
+      }));
       this.logUsage("plan du livre", meta.sessionId, response.usage);
       const text = response.content
         .filter((b) => b.type === "text")

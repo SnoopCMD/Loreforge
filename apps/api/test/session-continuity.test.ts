@@ -7,13 +7,14 @@ import {
   assertAnthropicMockConsumed,
   installAnthropicMock,
   lastAnthropicRequest,
+  mockAnthropicError,
   mockAnthropicScene,
   mockAnthropicSceneWithPause,
   mockAnthropicStream,
   mockAnthropicText,
   unmockedAnthropicCalls,
 } from "./anthropic-mock";
-import { demotePivot, normalizeScene, renderChoices, sceneIsOpen } from "../src/sessions/scene";
+import { demotePivot, normalizeScene, renderChoices, resetStrictRejection, sceneIsOpen } from "../src/sessions/scene";
 import {
   buildDirectionContext,
   buildPreviously,
@@ -36,10 +37,14 @@ const STARTERS = {
   ],
 };
 
+/** Le choix décisif tel que le schéma le demande : voies à plat, enjeu à part. */
+const PIVOT = { pivot: STARTERS.options, pivot_title: STARTERS.title };
+
 function scene(overrides: Record<string, unknown> = {}) {
   return {
     choices: [{ character: "", options: ["J'avance", "J'attends"] }],
     pivot: [],
+    pivot_title: "",
     roll: [],
     patch: {
       souffle: [],
@@ -61,14 +66,14 @@ function scene(overrides: Record<string, unknown> = {}) {
 
 describe("choix décisif — lecture", () => {
   it("remplace les options, cède devant un jet, exige deux voies", () => {
-    const s = normalizeScene(scene({ pivot: [STARTERS] }));
+    const s = normalizeScene(scene(PIVOT));
     expect(s.pivot?.options.map((o) => o.name)).toEqual(["Braise", "Ondine", "Ronce"]);
     expect(s.choices).toEqual([]);
     expect(sceneIsOpen(s)).toBe(true);
 
     const withRoll = normalizeScene(
       scene({
-        pivot: [STARTERS],
+        ...PIVOT,
         roll: [{ character: "", reason: "x", difficulty: "hard", stance: "neutral", bonuses: [], skills: [] }],
       }),
     );
@@ -78,10 +83,12 @@ describe("choix décisif — lecture", () => {
     expect(lonely.pivot).toBeNull();
     expect(lonely.choices[0].options).toEqual(["J'avance", "J'attends"]);
     expect(normalizeScene(scene()).pivot).toBeNull();
+    // Les scènes de la première version, imbriquées, se lisent encore.
+    expect(normalizeScene(scene({ pivot: [STARTERS] })).pivot?.title).toBe("Ton premier compagnon");
   });
 
   it("se rabat en options ordinaires", () => {
-    const d = demotePivot(normalizeScene(scene({ pivot: [STARTERS] })));
+    const d = demotePivot(normalizeScene(scene(PIVOT)));
     expect(d.pivot).toBeNull();
     expect(renderChoices(d.choices)).toContain("- Je choisis Ondine, la loutre d'eau.");
   });
@@ -211,7 +218,7 @@ interface State {
 describe("choix décisif — dans la partie", () => {
   it("montre les cartes, puis refuse un second choix trop rapproché", async () => {
     const { cookie, id } = await soloSession("pivot@example.com");
-    mockAnthropicScene(["Le professeur pose trois œufs sur la table."], scene({ choices: [], pivot: [STARTERS] }));
+    mockAnthropicScene(["Le professeur pose trois œufs sur la table."], scene({ choices: [], ...PIVOT }));
     const sse = await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
     expect(sse).toContain('"pivot":{"title":"Ton premier compagnon"');
     // L'ancien front lit les voies en puces.
@@ -219,7 +226,7 @@ describe("choix décisif — dans la partie", () => {
     let state = await getJson<State>(cookie, `/api/sessions/${id}/state`);
     expect(state.scene?.pivot?.title).toBe("Ton premier compagnon");
 
-    mockAnthropicScene(["Braise jappe."], scene({ choices: [], pivot: [STARTERS] }));
+    mockAnthropicScene(["Braise jappe."], scene({ choices: [], ...PIVOT }));
     const sse2 = await (await post(cookie, `/api/sessions/${id}/turn`, { player_input: "Je choisis Braise" })).text();
     expect(lastUserText()).toContain("Un choix décisif a été proposé il y a 1 tour : pivot reste vide.");
     expect(sse2).toContain('"pivot":null');
@@ -415,4 +422,30 @@ describe("le flux reste vivant pendant toute la narration", () => {
     expect(flux.indexOf(": attente du narrateur", premierMot)).toBeGreaterThan(premierMot);
     expect(flux).toContain("event: done");
   }, 20_000);
+});
+
+describe("grammaire du mode strict refusée", () => {
+  afterEach(() => resetStrictRejection());
+
+  it("rejoue la narration sans strict, puis s'en passe pour la suite", async () => {
+    const { cookie, id } = await soloSession("grammaire@example.com");
+    mockAnthropicError(400, "The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas.");
+    mockAnthropicScene(["Le dortoir s'éveille."], scene());
+    const sse = await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    expect(sse).toContain("event: done");
+    expect(sse).not.toContain("generation_failed");
+    const tool = (lastAnthropicRequest()!.tools as Array<{ strict?: boolean }>)[0];
+    expect(tool.strict).toBe(false);
+
+    mockAnthropicScene(["Bowlie roule sa boule."], scene());
+    await (await post(cookie, `/api/sessions/${id}/turn`, { player_input: "Je salue Bowlie" })).text();
+    expect((lastAnthropicRequest()!.tools as Array<{ strict?: boolean }>)[0].strict).toBe(false);
+  });
+
+  it("laisse passer les autres erreurs 400", async () => {
+    const { cookie, id } = await soloSession("grammaire-autre@example.com");
+    mockAnthropicError(400, "messages: invalid");
+    const sse = await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    expect(sse).toContain("generation_failed");
+  });
 });
