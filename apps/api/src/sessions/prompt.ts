@@ -526,6 +526,8 @@ export function buildTurnContext(
     canonExcerpts?: string | null;
     /** Fiches du codex pour le lieu et les PNJ de la scène en cours (R2.2). */
     sceneSheets?: string;
+    /** Fiches du codex des personnages joueurs, tenues à jour par l'auteur. */
+    playerSheets?: string;
     /** Quêtes en cours et inventaire (R4). */
     journal?: string;
     /** Tour par tour à une table : l'ordre, et qui aura la main. */
@@ -560,6 +562,16 @@ ${opts.canonExcerpts}
 `
     : "";
 
+  const playerBlock = opts.playerSheets
+    ? `
+Fiche du codex du personnage joueur, tenue à jour par l'auteur. Elle FAIT FOI
+sur ses pouvoirs, leur niveau de maîtrise et son apparence : là où elle
+complète ou corrige la fiche de personnage, c'est elle qui compte. Les
+compétences acquises ci-dessus s'y ajoutent.
+${opts.playerSheets}
+`
+    : "";
+
   const sheetsBlock = opts.sceneSheets
     ? `
 Fiches du codex pour la scène en cours (lieu et PNJ présents) :
@@ -571,7 +583,7 @@ ${opts.sceneSheets}
 ${fiches}
 ${opts.turnOrder ? opts.turnOrder + "\n" : ""}Faits établis (jamais contredits) :
 ${facts}
-${opts.journal ? opts.journal + "\n" : ""}${opts.direction ? opts.direction + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
+${playerBlock}${opts.journal ? opts.journal + "\n" : ""}${opts.direction ? opts.direction + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
 }
 
 /** Un personnage à la table, tel que le contexte de tour le décrit au MJ. */

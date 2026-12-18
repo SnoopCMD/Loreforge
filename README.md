@@ -65,6 +65,13 @@ tour et jamais par le prompt système, donc le cache tient.
 Le MJ peut enfin proposer, rarement, un choix décisif (`pivot` dans
 `scene_update`) qui s'affiche en cartes. Le serveur le rabat en options
 ordinaires s'il revient moins de 8 tours après le précédent, ou à une table.
+La fiche du codex du personnage joueur (retrouvée par son nom) passe dans le
+contexte de chaque tour et fait foi sur ses pouvoirs : la fiche de personnage,
+elle, est figée à la création de la partie. Le DO relit le codex au plus toutes
+les minutes. Les images des fiches sont décrites par le modèle (migration
+0022), à l'envoi d'une image et, pour celles qui n'ont pas encore de
+description, à la création d'une partie ; le MJ lit ces descriptions dans les
+fiches.
 
 Sans connexion Cloudflare, `npx wrangler dev -c apps/api/wrangler.test.jsonc`
 sert l'API et les deux fronts sans les bindings distants (pas de RAG ni d'IA

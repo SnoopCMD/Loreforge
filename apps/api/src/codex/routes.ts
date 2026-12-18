@@ -6,6 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
+import { describeEntryImage } from "./describe";
 import { requireAuth } from "../auth/middleware";
 import { findOwnedBible } from "../bibles/db";
 import { bareType, extFor, isSupportedType, MAX_IMAGE_BYTES } from "../bibles/moodboards";
@@ -559,6 +560,15 @@ function purge(c: Context<AppEnv>, keys: string[]): void {
 
 // ── Images (une par entrée : portrait, décor, illustration de l'auteur) ──
 
+/** Description de la nouvelle image pour le MJ, après la réponse. */
+function describeLater(c: Context<AppEnv>, row: EntryRow & { image_r2_key: string }): void {
+  c.executionCtx.waitUntil(
+    describeEntryImage(c.env, row)
+      .then(() => {})
+      .catch((err) => console.error(`[codex] description d'image ratée ${row.id} :`, err)),
+  );
+}
+
 codex.put("/:id/codex/:eid/image", async (c) => {
   const bible = await owned(c);
   if (!bible) return c.json({ error: "not_found" }, 404);
@@ -588,6 +598,7 @@ codex.put("/:id/codex/:eid/image", async (c) => {
     .bind(key, contentType, now, row.id, bible.id)
     .run();
   if (row.image_r2_key) purge(c, [row.image_r2_key]);
+  describeLater(c, { ...row, image_r2_key: key, image_content_type: contentType });
   return c.json({
     entry: toPublicEntry({ ...row, image_r2_key: key, image_content_type: contentType, updated_at: now }),
   });
@@ -652,6 +663,7 @@ codex.post("/:id/codex/:eid/image/from-reference", async (c) => {
     .bind(key, ref.content_type, now, row.id, bible.id)
     .run();
   if (row.image_r2_key) purge(c, [row.image_r2_key]);
+  describeLater(c, { ...row, image_r2_key: key, image_content_type: ref.content_type });
   return c.json({
     entry: toPublicEntry({ ...row, image_r2_key: key, image_content_type: ref.content_type, updated_at: now }),
   });

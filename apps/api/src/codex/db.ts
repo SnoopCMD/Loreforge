@@ -13,6 +13,9 @@ export interface EntryRow {
   fields_json: string;
   image_r2_key: string | null;
   image_content_type: string | null;
+  /** Description de l'image par le modèle, et la clé R2 qu'elle décrit. */
+  image_description?: string | null;
+  image_described_key?: string | null;
   /** Position sur la carte de l'univers, en fraction (0..1) ; lieux seulement. */
   map_x?: number | null;
   map_y?: number | null;
