@@ -22,6 +22,8 @@ export interface CodexEntry {
   summary: string;
   body: string;
   fields: FieldValues;
+  /** Ce que montre l'image de la fiche, décrit par le modèle ; vide sinon. */
+  imageDescription?: string;
 }
 
 /** Entité nommée par la scène, reliée à sa fiche quand le codex la connaît. */
@@ -43,6 +45,7 @@ const MAX_INDEX_SUMMARY = 140;
 // Fiches de scène : le lieu et quelques PNJ, chacune bornée.
 const MAX_SCENE_SHEETS = 6;
 const MAX_SHEET_BODY = 1200;
+const MAX_IMAGE_DESCRIPTION = 900;
 
 export function toCodexEntry(row: EntryRow): CodexEntry {
   const parse = (raw: string, fallback: unknown) => {
@@ -61,6 +64,12 @@ export function toCodexEntry(row: EntryRow): CodexEntry {
     summary: row.summary,
     body: row.body_md,
     fields: fields && typeof fields === "object" && !Array.isArray(fields) ? (fields as FieldValues) : {},
+    // La description ne vaut que pour l'image qu'elle décrit : une image
+    // remplacée attend la sienne plutôt que d'hériter d'une description fausse.
+    imageDescription:
+      row.image_r2_key && row.image_described_key === row.image_r2_key
+        ? (row.image_description ?? "").trim()
+        : "",
   };
 }
 
@@ -175,18 +184,44 @@ function renderSheet(entry: CodexEntry): string {
     if (shown) lines.push(`${field.label} : ${shown}`);
   }
   if (entry.body.trim()) lines.push(oneLine(entry.body, MAX_SHEET_BODY));
+  if (entry.imageDescription) {
+    lines.push(`D'après son image : ${oneLine(entry.imageDescription, MAX_IMAGE_DESCRIPTION)}`);
+  }
   return lines.join("\n");
+}
+
+/**
+ * Fiches du codex des personnages JOUEURS, retrouvées par leur nom. La fiche de
+ * personnage, elle, est figée à la création de la partie ; celle du codex est
+ * celle que l'auteur tient à jour (pouvoirs, maîtrise, apparence). Elle voyage
+ * dans le contexte du tour, à chaque tour, donc toujours fraîche.
+ */
+export function buildPlayerSheets(names: string[], entries: CodexEntry[]): { text: string; ids: string[] } {
+  const lookup = buildLookup(entries);
+  const found = new Map<string, CodexEntry>();
+  for (const name of names) {
+    if (!name?.trim()) continue;
+    const ref = resolve(lookup, entries, name, ["character"]);
+    const entry = ref.id ? entries.find((e) => e.id === ref.id) : undefined;
+    if (entry) found.set(entry.id, entry);
+  }
+  return { text: [...found.values()].map(renderSheet).join("\n\n"), ids: [...found.keys()] };
 }
 
 /**
  * Fiches complètes des entités reliées de la scène en cours : le lieu
  * d'abord, puis les PNJ. Chaîne vide si rien n'est relié.
  */
-export function buildSceneSheets(refs: SceneRefs | null, entries: CodexEntry[]): string {
+export function buildSceneSheets(
+  refs: SceneRefs | null,
+  entries: CodexEntry[],
+  /** Fiches déjà données ailleurs (celles des joueurs) : pas de doublon. */
+  skip: string[] = [],
+): string {
   if (!refs) return "";
   const byId = new Map(entries.map((e) => [e.id, e]));
   const ids = [refs.location?.id, ...refs.present.map((p) => p.id)].filter(
-    (id): id is string => Boolean(id),
+    (id): id is string => Boolean(id) && !skip.includes(id!),
   );
   const sheets = [...new Set(ids)]
     .map((id) => byId.get(id))

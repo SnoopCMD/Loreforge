@@ -56,6 +56,7 @@ import {
 import { retrieveCanonExcerpts } from "../rag/store";
 import {
   buildCodexIndex,
+  buildPlayerSheets,
   buildSceneSheets,
   resolveSceneRefs,
   toCodexEntry,
@@ -263,6 +264,8 @@ const MAX_ROLL_AUDIT_TOKENS = 1500;
 const SIDE_EFFORT = "low" as const;
 /** « Précédemment » d'une suite : ~1 500 mots, réflexion comprise. */
 const MAX_RECAP_TOKENS = 8000;
+/** Fraîcheur du codex en mémoire du DO. */
+const CODEX_TTL_MS = 60_000;
 
 /**
  * Fiche lore rédigée, gardée dans le stockage du DO. L'entrée porte la
@@ -492,6 +495,7 @@ export class GameSession extends DurableObject<Env> {
   private canonCache: string | null = null;
   /** Codex de l'univers (R2.2), relu depuis D1 au premier besoin, comme le canon. */
   private codexCache: CodexEntry[] | null = null;
+  private codexLoadedAt = 0;
 
   /**
    * Synthèses vocales d'acte en cours, par index. Le DO traite une requête à
@@ -3305,10 +3309,17 @@ export class GameSession extends DurableObject<Env> {
     canonExcerpts?: string | null,
   ): Promise<string> {
     const refs = (await this.ctx.storage.get<SceneRefs>("scene_refs")) ?? null;
+    const roster = await this.roster(meta);
+    const codex = await this.ensureCodex(meta.bibleId);
+    const players = buildPlayerSheets(
+      [...roster.map((r) => r.name ?? ""), meta.characterName ?? ""],
+      codex,
+    );
     return buildTurnContext(state, {
-      characters: turnCharacters(state, await this.roster(meta)),
+      characters: turnCharacters(state, roster),
       canonExcerpts,
-      sceneSheets: buildSceneSheets(refs, await this.ensureCodex(meta.bibleId)),
+      playerSheets: players.text,
+      sceneSheets: buildSceneSheets(refs, codex, players.ids),
       journal: buildJournalContext(readJournal(await this.ctx.storage.get("journal"))),
       turnOrder: await this.turnOrderContext(meta),
       direction: await this.directionContext(meta, state),
@@ -3522,7 +3533,12 @@ export class GameSession extends DurableObject<Env> {
 
   /** Entrées du codex de l'univers ; vide si l'univers n'en a pas. */
   private async ensureCodex(bibleId: string): Promise<CodexEntry[]> {
+    // Relu au plus toutes les minutes : une fiche corrigée pendant la partie
+    // (un pouvoir ajusté, une image décrite) arrive au MJ sans attendre que
+    // le DO s'endorme.
+    if (this.codexCache !== null && Date.now() - this.codexLoadedAt > CODEX_TTL_MS) this.codexCache = null;
     if (this.codexCache === null) {
+      this.codexLoadedAt = Date.now();
       try {
         this.codexCache = (await listEntries(this.env.DB, bibleId)).map(toCodexEntry);
       } catch (err) {

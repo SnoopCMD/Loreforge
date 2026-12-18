@@ -2,6 +2,7 @@
 // puis délégation au Durable Object GameSession (un DO par session).
 
 import { Hono } from "hono";
+import { describeMissingImages } from "../codex/describe";
 import type { Context } from "hono";
 import type { AppEnv } from "../env";
 import { requireAuth } from "../auth/middleware";
@@ -257,6 +258,14 @@ sessions.post("/", async (c) => {
   const { setup_questions } = (await res.json()) as {
     setup_questions: string[];
   };
+  // Les images du codex encore jamais décrites le sont pendant la mise en
+  // place : le MJ les lira dans les fiches dès la scène 1 (codex relu chaque
+  // minute par le DO). Best-effort, après la réponse.
+  c.executionCtx.waitUntil(
+    describeMissingImages(c.env, bible.id)
+      .then(() => {})
+      .catch((err) => console.error(`[sessions] description des images ratée :`, err)),
+  );
   return c.json({ session_id: sessionId, mode, setup_questions }, 201);
 });
 
