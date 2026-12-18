@@ -3,6 +3,7 @@
 // que les chapitres écrits — jamais les échanges bruts, ni rien de la bible.
 
 import { Hono } from "hono";
+import { loadSaga } from "./saga";
 import type { AppEnv } from "../env";
 
 export const publicBooks = new Hono<AppEnv>();
@@ -40,9 +41,13 @@ publicBooks.get("/:token", async (c) => {
     .bind(session.id)
     .all<{ chapter_index: number; title: string; text_md: string }>();
 
+  // Une suite numérote ses chapitres à la suite du tome précédent.
+  const saga = await loadSaga(c.env.DB, session.id);
   c.header("cache-control", "no-store");
   return c.json({
     title: session.bible_title,
+    episode: saga.episode,
+    chapter_offset: saga.chapter_offset,
     character_name: session.character_name,
     finished: session.status === "finished",
     chapters: results,

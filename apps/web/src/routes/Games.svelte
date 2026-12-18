@@ -2,6 +2,7 @@
   import Thinking from "../lib/ui/Thinking.svelte";
   import {
     ApiError,
+    createSequel,
     deleteSession,
     getCharacterStory,
     listBibles,
@@ -16,6 +17,7 @@
   } from "../lib/api";
   import { relativeTime, SESSION_STATUS } from "../lib/format";
   import { sessionHref } from "../lib/sessions";
+  import { go } from "../lib/router.svelte";
   import { sheetRows } from "../lib/sheet";
   import Button from "../lib/ui/Button.svelte";
   import Eyebrow from "../lib/ui/Eyebrow.svelte";
@@ -58,6 +60,33 @@
   void load();
 
   const ongoing = $derived((sessions ?? []).filter((s) => s.status !== "finished"));
+
+  // Sagas : une suite est l'épisode d'après sa partie d'origine.
+  const byId = $derived(new Map((sessions ?? []).map((s) => [s.id, s])));
+  function episode(s: SessionCard): number {
+    let n = 1;
+    let cur: SessionCard | undefined = s;
+    while (cur?.sequel_of && n < 50) {
+      n++;
+      cur = byId.get(cur.sequel_of);
+    }
+    return n;
+  }
+  /** Une partie déjà continuée ne se propose plus en suite (sa suite existe). */
+  const continued = $derived(new Set((sessions ?? []).map((s) => s.sequel_of).filter(Boolean)));
+
+  let sequelOf = $state<string | null>(null);
+  async function sequel(s: SessionCard) {
+    sequelOf = s.id;
+    error = null;
+    try {
+      const { session_id } = await createSequel(s.id);
+      go(`/partie/${session_id}`);
+    } catch (err) {
+      error = err instanceof ApiError ? err.message : "Impossible de lancer la suite.";
+      sequelOf = null;
+    }
+  }
   const finished = $derived((sessions ?? []).filter((s) => s.status === "finished"));
   const byUniverse = $derived(
     Object.values(
@@ -300,12 +329,17 @@
 {#snippet row(s: SessionCard)}
   <li class="row">
     <a class="r-main" href={sessionHref(s)}>
-      <span class="r-title">{s.bible_title}</span>
+      <span class="r-title">{s.bible_title}{#if s.sequel_of}<span class="r-ep"> · épisode {episode(s)}</span>{/if}</span>
       <span class="r-who">{s.character_name ?? (s.role === "host" ? "Hôte" : "Joueur")}{s.mode === "table" ? " · à plusieurs" : ""}</span>
       <StatusChip label={SESSION_STATUS[s.status] ?? s.status} tone={s.status === "finished" ? "dim" : "live"} />
       <span class="r-when">{relativeTime(s.finished_at ?? s.created_at)}</span>
     </a>
     <a class="r-act" href={sessionHref(s)}>{s.status === "finished" ? "Relire" : "Reprendre"}</a>
+    {#if s.status === "finished" && s.role === "host" && s.mode !== "table" && !continued.has(s.id)}
+      <button type="button" class="r-sequel" disabled={sequelOf !== null} onclick={() => sequel(s)}>
+        {sequelOf === s.id ? "…" : "Jouer la suite"}
+      </button>
+    {/if}
     {#if s.status === "playing" || s.status === "finished"}
       <a class="r-book" href={`#/partie/${s.id}/livre`} aria-label="Le livre de la partie" title="Le livre de la partie"><Icon name="book" size={16} /></a>
     {/if}
@@ -404,6 +438,23 @@
     font-weight: 600;
     color: var(--lf-accent);
     text-decoration: none;
+  }
+  .r-ep {
+    font-weight: 400;
+    color: var(--lf-text-dim);
+  }
+  .r-sequel {
+    border: 0;
+    background: transparent;
+    color: var(--lf-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 6px;
+    white-space: nowrap;
+  }
+  .r-sequel:disabled {
+    opacity: 0.5;
   }
   .r-book {
     display: inline-flex;

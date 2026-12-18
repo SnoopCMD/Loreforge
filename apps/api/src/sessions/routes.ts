@@ -41,11 +41,42 @@ sessions.post("/", async (c) => {
     palette?: unknown;
     mode?: unknown;
     opening?: unknown;
+    sequel_of?: unknown;
   };
   try {
     body = await c.req.json();
   } catch {
     return c.json({ error: "invalid_json" }, 400);
+  }
+
+  // Suite d'une partie (sequel_of) : l'univers, le personnage, le format et
+  // le fil rouge viennent de la partie d'origine quand le corps ne les donne
+  // pas — « Jouer la suite » n'a rien à redemander.
+  let parent: {
+    id: string;
+    bible_id: string;
+    character_id: string | null;
+    format: string;
+    mode: string;
+    palette_json: string | null;
+  } | null = null;
+  if (body.sequel_of !== undefined && body.sequel_of !== null) {
+    if (typeof body.sequel_of !== "string") return c.json({ error: "invalid_sequel_of" }, 400);
+    parent = await c.env.DB.prepare(
+      `SELECT gs.id, gs.bible_id, sm.character_id, gs.format, gs.mode, gs.palette_json
+       FROM game_sessions gs
+       JOIN session_members sm ON sm.session_id = gs.id
+       WHERE gs.id = ? AND sm.user_id = ? AND sm.role = 'host'`,
+    )
+      .bind(body.sequel_of, c.get("user").id)
+      .first();
+    if (!parent) return c.json({ error: "sequel_source_not_found" }, 404);
+    if (body.bible_id === undefined) body.bible_id = parent.bible_id;
+    if (body.bible_id !== parent.bible_id) return c.json({ error: "sequel_bible_mismatch" }, 400);
+    if (body.format === undefined) body.format = parent.format;
+    if (body.character_id === undefined) body.character_id = parent.character_id;
+    if (body.mode === undefined) body.mode = parent.mode;
+    if (body.palette === undefined && parent.palette_json) body.palette = JSON.parse(parent.palette_json);
   }
 
   if (typeof body.bible_id !== "string") {
@@ -137,6 +168,24 @@ sessions.post("/", async (c) => {
     }
   }
 
+  // Ce que la suite hérite : lu dans le DO de la partie d'origine, qui seul
+  // connaît ses faits, son journal et sa dernière scène.
+  let sequel: {
+    previously: string;
+    carry_journal: unknown;
+    episode: number;
+    trame: string | null;
+  } | null = null;
+  if (parent) {
+    const src = await c.env.GAME_SESSIONS.get(c.env.GAME_SESSIONS.idFromString(parent.id)).fetch(
+      "https://do/sequel-source",
+    );
+    if (!src.ok) return c.json({ error: "sequel_source_unavailable" }, 409);
+    sequel = await src.json();
+    // Sans fil rouge demandé, la suite garde celui de la partie d'origine.
+    if (body.trame === undefined && trame === null && sequel!.trame) trame = sequel!.trame;
+  }
+
   const doId = c.env.GAME_SESSIONS.newUniqueId();
   const sessionId = doId.toString();
   const now = Date.now();
@@ -146,8 +195,8 @@ sessions.post("/", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(
       `INSERT INTO game_sessions
-         (id, bible_id, user_id, character_id, format, trame, status, created_at, palette_json, mode)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, bible_id, user_id, character_id, format, trame, status, created_at, palette_json, mode, sequel_of)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       sessionId,
       bible.id,
@@ -161,6 +210,7 @@ sessions.post("/", async (c) => {
       now,
       paletteJson,
       mode,
+      parent?.id ?? null,
     ),
     c.env.DB.prepare(
       `INSERT INTO session_members
@@ -182,6 +232,14 @@ sessions.post("/", async (c) => {
       trame,
       mode,
       opening,
+      ...(parent && sequel
+        ? {
+            sequelOf: parent.id,
+            previously: sequel.previously,
+            episode: sequel.episode,
+            carryJournal: sequel.carry_journal,
+          }
+        : {}),
     }),
   });
   if (!res.ok) {
@@ -219,7 +277,7 @@ sessions.get("/", async (c) => {
     `SELECT gs.id, gs.bible_id, b.title AS bible_title,
             sm.character_id, ch.name AS character_name, gs.format,
             gs.trame, gs.status, gs.mode, sm.role, gs.created_at,
-            gs.finished_at, gs.palette_json
+            gs.finished_at, gs.palette_json, gs.sequel_of
      FROM session_members sm
      JOIN game_sessions gs ON gs.id = sm.session_id
      JOIN bibles b ON b.id = gs.bible_id
@@ -627,8 +685,21 @@ sessions.post("/:id/trame/suggest", async (c) => {
   // Les personnages déjà assis : un fil rouge qui ne leur donne rien à faire
   // ne sert à personne.
   const members = await listMembers(c.env.DB, found.row.id);
+  // Une suite : les pistes prolongent l'épisode précédent (récapitulatif figé
+  // dans le DO à la création de la suite).
+  let sequel: { previously: string | null; episode: number } = { previously: null, episode: 1 };
+  try {
+    const res = await c.env.GAME_SESSIONS.get(c.env.GAME_SESSIONS.idFromString(found.row.id)).fetch(
+      "https://do/previously",
+    );
+    if (res.ok) sequel = await res.json();
+  } catch (err) {
+    console.error(`[sessions] précédemment de ${found.row.id} :`, err);
+  }
   try {
     const trames = await suggestTrames(c.env.ANTHROPIC_API_KEY, {
+      previously: sequel.previously,
+      episode: sequel.episode,
       bibleTitle: bible.title,
       canonMd: bible.canon_md,
       format: found.row.format,
@@ -644,6 +715,8 @@ sessions.post("/:id/trame/suggest", async (c) => {
 });
 
 sessions.post("/:id/trame", proxy("/trame", { host: true }));
+// En cours de partie : événement à faire advenir, fil rouge revu.
+sessions.post("/:id/direction", proxy("/direction", { host: true }));
 sessions.post("/:id/setup", proxy("/setup", { host: true }));
 sessions.post("/:id/turn", proxy("/turn"));
 // L'hôte force la résolution sans attendre les retardataires (M8 lot 8.5).
@@ -828,6 +901,10 @@ sessions.delete("/:id", async (c) => {
       row.id,
     ),
     c.env.DB.prepare(`DELETE FROM session_members WHERE session_id = ?`).bind(
+      row.id,
+    ),
+    // Ses suites restent jouables : elles perdent seulement le lien.
+    c.env.DB.prepare(`UPDATE game_sessions SET sequel_of = NULL WHERE sequel_of = ?`).bind(
       row.id,
     ),
     c.env.DB.prepare(`DELETE FROM game_sessions WHERE id = ?`).bind(row.id),

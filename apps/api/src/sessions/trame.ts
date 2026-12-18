@@ -51,6 +51,30 @@ export interface TrameContext {
   format: string;
   /** Les personnages de la table, s'ils sont déjà assis. */
   characters: string[];
+  /** Suite d'une partie : ce que l'épisode précédent a laissé, et le rang de celle-ci. */
+  previously?: string | null;
+  episode?: number;
+}
+
+/** Une suite : les pistes prolongent l'épisode précédent au lieu d'ouvrir à blanc. */
+function sequelBlock(input: TrameContext): string {
+  if (!input.previously) return "";
+  return `
+
+C'est la SUITE d'une partie déjà jouée (épisode ${input.episode ?? 2} de la saga), avec
+le même personnage. Voici ce que l'épisode précédent a laissé :
+<<<PRÉCÉDEMMENT
+${input.previously}
+PRÉCÉDEMMENT>>>
+
+Les deux fils rouges PROLONGENT cette histoire, chacun à sa façon :
+- le premier reprend le fil laissé ouvert le plus brûlant (une promesse, une
+  menace, une quête en suspens) et le pousse plus loin ;
+- le second ouvre un nouveau chapitre plausible, né des conséquences de
+  l'épisode précédent (un nouveau lieu, un nouvel enjeu), sans renier ce qui
+  a été joué.
+Nomme les personnages et les lieux de l'épisode précédent quand ils servent.
+Ne rejoue pas ce qui est déjà résolu.`;
 }
 
 /** Le prompt, isolé pour être relisible sans dérouler l'appel réseau. */
@@ -77,7 +101,7 @@ scènes et les enjeux ; le MJ et les joueurs restent libres de s'en écarter.
   formulations de la même idée.
 - Format de la partie : ${format}. Une campagne peut viser loin ; un one-shot
   doit tenir en une soirée.
-- ${qui}
+- ${qui}${sequelBlock(input)}
 
 == BIBLE ==
 ${canon}`;

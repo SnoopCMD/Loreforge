@@ -1,5 +1,7 @@
 <script lang="ts">
   import { fly } from "svelte/transition";
+  import { ApiError, createSequel } from "../api";
+  import { go } from "../router.svelte";
   import Button from "../ui/Button.svelte";
   import Eyebrow from "../ui/Eyebrow.svelte";
 
@@ -10,6 +12,22 @@
     bibleId,
     sessionId,
   }: { title: string; summary: string | null; bibleId: string | null; sessionId: string } = $props();
+
+  // « Jouer la suite » : même univers, même personnage ; la nouvelle partie
+  // hérite de ce qui s'est passé ici (histoire, quêtes ouvertes, sac).
+  let starting = $state(false);
+  let sequelError = $state<string | null>(null);
+  async function sequel() {
+    starting = true;
+    sequelError = null;
+    try {
+      const { session_id } = await createSequel(sessionId);
+      go(`/partie/${session_id}`);
+    } catch (err) {
+      sequelError = err instanceof ApiError ? err.message : "Impossible de lancer la suite.";
+      starting = false;
+    }
+  }
 
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const inline = (s: string) =>
@@ -50,10 +68,12 @@
       {#if summary}{@html html(summary)}{:else}<p>Le résumé de cette partie n'est pas disponible.</p>{/if}
     </div>
     <div class="row">
+      <Button onclick={sequel} disabled={starting}>{starting ? "La suite se prépare…" : "Jouer la suite"}</Button>
       <Button variant="secondary" href={`#/partie/${sessionId}/livre`}>Le livre de la partie</Button>
-      {#if bibleId}<Button variant="ghost" href={`#/univers/${bibleId}/jouer`}>Rejouer dans cet univers</Button>{/if}
-      <Button href="#/">Retour à l'accueil</Button>
+      {#if bibleId}<Button variant="ghost" href={`#/univers/${bibleId}/jouer`}>Nouvelle partie dans cet univers</Button>{/if}
+      <Button variant="ghost" href="#/">Retour à l'accueil</Button>
     </div>
+    {#if sequelError}<p class="error" role="alert">{sequelError}</p>{/if}
   </article>
 </div>
 
@@ -102,5 +122,9 @@
     flex-wrap: wrap;
     gap: var(--lf-space-3);
     margin-top: var(--lf-space-4);
+  }
+  .error {
+    margin-top: var(--lf-space-3);
+    color: var(--lf-danger);
   }
 </style>

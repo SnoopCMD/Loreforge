@@ -56,12 +56,17 @@
 
 <div class="setup">
   <div class="sheet" in:fly={{ y: 16, duration: 400 }}>
-    <Eyebrow text={`${title} · Mise en place`} />
+    <Eyebrow text={`${title}${(game.state?.episode ?? 1) > 1 ? ` · Épisode ${game.state?.episode}` : ""} · Mise en place`} />
 
     {#if step === "trame"}
       <h1>Le fil rouge</h1>
       <p class="lead">
-        Une intention pour cette partie, pas un synopsis. Laissez vide pour que l'histoire trouve sa direction en jouant.
+        {#if (game.state?.episode ?? 1) > 1}
+          La suite reprend le fil rouge de l'épisode précédent : gardez-le, réorientez-le, ou demandez des pistes qui
+          prolongent l'histoire.
+        {:else}
+          Une intention pour cette partie, pas un synopsis. Laissez vide pour que l'histoire trouve sa direction en jouant.
+        {/if}
       </p>
       <form onsubmit={confirmTrame}>
         <textarea bind:value={trame} maxlength="500" rows={trame.length > 160 ? 7 : 3} placeholder="Retrouver celle qui a vendu la fiole…"></textarea>

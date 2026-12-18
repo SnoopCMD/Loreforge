@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type MenuTab = "character" | "inventory" | "quests" | "map" | "chronicles";
+  export type MenuTab = "character" | "inventory" | "quests" | "map" | "chronicles" | "direction";
 </script>
 
 <script lang="ts">
@@ -23,6 +23,37 @@
     { id: "map", label: "Carte", icon: "map" },
     { id: "chronicles", label: "Chroniques", icon: "feather" },
   ];
+  // Mise en scène : réservée à l'hôte, et seulement une fois la partie lancée.
+  const canDirect = $derived(game.state?.status === "playing" && (game.state?.me?.role ?? "host") === "host");
+  const tabs = $derived(canDirect ? [...TABS, { id: "direction" as MenuTab, label: "Mise en scène", icon: "wand" as IconName }] : TABS);
+
+  // ── Mise en scène ──
+  const direction = $derived(game.state?.direction ?? { trame: game.state?.trame ?? null, events: [] });
+  let trameDraft = $state<string | null>(null);
+  let eventDraft = $state("");
+  let directing = $state(false);
+  let directNote = $state<{ ok: boolean; text: string } | null>(null);
+  const trameValue = $derived(trameDraft ?? direction.trame ?? "");
+  const trameChanged = $derived(trameDraft !== null && trameDraft.trim() !== (direction.trame ?? ""));
+  const pendingCount = $derived(direction.events.filter((e) => e.pending).length);
+
+  async function direct(body: { event?: string; trame?: string | null; cancel_event?: string }, done: string) {
+    directing = true;
+    directNote = null;
+    const error = await game.direct(body);
+    directing = false;
+    directNote = error ? { ok: false, text: error } : { ok: true, text: done };
+    return !error;
+  }
+  async function addEvent(e: SubmitEvent) {
+    e.preventDefault();
+    if (!eventDraft.trim()) return;
+    if (await direct({ event: eventDraft }, "Noté. Le MJ l'amènera dès le prochain tour, à sa façon.")) eventDraft = "";
+  }
+  async function saveTrame() {
+    const t = (trameDraft ?? "").trim();
+    if (await direct({ trame: t || null }, t ? "Fil rouge revu : le MJ s'y oriente dès le prochain tour." : "Fil rouge retiré : la partie suit le joueur.")) trameDraft = null;
+  }
 
   function onkey(e: KeyboardEvent) {
     if (e.key === "Escape") {
@@ -35,8 +66,8 @@
     const step = e.key === "ArrowLeft" || e.key === "q" ? -1 : e.key === "ArrowRight" || e.key === "e" ? 1 : 0;
     if (!step) return;
     e.preventDefault();
-    const i = TABS.findIndex((t) => t.id === tab);
-    tab = TABS[(i + step + TABS.length) % TABS.length].id;
+    const i = tabs.findIndex((t) => t.id === tab);
+    tab = tabs[(i + step + tabs.length) % tabs.length].id;
   }
 
   const sameName = (a: string | null | undefined, b: string | null | undefined) =>
@@ -133,7 +164,7 @@
 <div class="menu" role="dialog" aria-modal="true" aria-label="Menu de jeu" transition:fade={{ duration: 180 }}>
   <header class="bar">
     <nav class="tabs" aria-label="Sections du menu">
-      {#each TABS as t (t.id)}
+      {#each tabs as t (t.id)}
         <button type="button" class:on={tab === t.id} aria-current={tab === t.id} onclick={() => (tab = t.id)}>
           <Icon name={t.icon} size={18} />
           <span>{t.label}</span>
@@ -285,6 +316,61 @@
           </p>
         {/if}
         {#if game.talk}<p class="fog-note">Quittez la conversation pour voyager.</p>{/if}
+      {:else if tab === "direction"}
+        <div class="direction">
+          <p class="lead">
+            Vous tenez la plume de l'auteur : ajoutez un événement ou revoyez le fil rouge. Le MJ l'intègre au prochain tour,
+            dans la fiction et sans rien effacer de ce qui a été joué.
+          </p>
+
+          <form class="direct-block" onsubmit={addEvent}>
+            <h3>Faire advenir un événement</h3>
+            <textarea
+              bind:value={eventDraft}
+              rows="3"
+              maxlength="500"
+              placeholder="Un orage coupe la route. Un rival vole le badge. Une lettre arrive de la capitale…"
+              aria-label="Événement à faire advenir"
+            ></textarea>
+            <div class="direct-row">
+              <span class="hint">{pendingCount >= 3 ? "Trois événements attendent déjà le MJ." : "Il s'impose au monde, pas au personnage."}</span>
+              <button type="submit" class="primary" disabled={directing || !eventDraft.trim() || pendingCount >= 3}>Ajouter</button>
+            </div>
+          </form>
+
+          <div class="direct-block">
+            <h3>Fil rouge</h3>
+            <textarea
+              value={trameValue}
+              oninput={(e) => (trameDraft = (e.target as HTMLTextAreaElement).value)}
+              rows="3"
+              maxlength="500"
+              placeholder="Aucun fil rouge : la partie suit le joueur."
+              aria-label="Fil rouge de la partie"
+            ></textarea>
+            <div class="direct-row">
+              <span class="hint">L'intention qui oriente la partie, pas un script.</span>
+              <button type="button" class="primary" disabled={directing || !trameChanged} onclick={saveTrame}>Enregistrer</button>
+            </div>
+          </div>
+
+          {#if directNote}<p class:error={!directNote.ok} class:ok={directNote.ok} role="status">{directNote.text}</p>{/if}
+
+          {#if direction.events.length}
+            <h3>Événements</h3>
+            <ul class="events">
+              {#each [...direction.events].reverse() as ev (ev.id)}
+                <li>
+                  <span class="chip {ev.pending ? 'active' : 'done'}">{ev.pending ? "À venir" : "Introduit"}</span>
+                  <span class="event-text">{ev.text}</span>
+                  {#if ev.pending}
+                    <button type="button" class="link" disabled={directing} onclick={() => direct({ cancel_event: ev.id }, "Événement retiré.")}>Retirer</button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
       {:else}
         <div class="chronicles">
           <div class="acts">
@@ -877,6 +963,74 @@
   }
   .person-name {
     font-weight: 600;
+  }
+  .direction {
+    display: grid;
+    gap: var(--lf-space-4);
+    max-width: 44rem;
+    margin: 0 auto;
+  }
+  .direct-block {
+    display: grid;
+    gap: var(--lf-space-2);
+  }
+  .direct-block h3 {
+    margin: 0;
+  }
+  .direction textarea {
+    width: 100%;
+    padding: var(--lf-space-3);
+    border: 1px solid var(--lf-border-strong);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface);
+    color: var(--lf-text);
+    font: inherit;
+    font-family: var(--lf-font-story);
+    line-height: 1.45;
+    resize: vertical;
+  }
+  .direct-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--lf-space-3);
+  }
+  .hint {
+    color: var(--lf-text-dim);
+    font-size: var(--lf-text-xs);
+  }
+  .primary {
+    padding: var(--lf-space-2) var(--lf-space-4);
+    border: 0;
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-accent);
+    color: var(--lf-on-accent);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .primary:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .ok {
+    color: var(--lf-success, #3f7d58);
+  }
+  .events {
+    display: grid;
+    gap: var(--lf-space-2);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .events li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--lf-space-3);
+  }
+  .event-text {
+    flex: 1;
+    font-family: var(--lf-font-story);
   }
   .person-note {
     color: var(--lf-text-dim);

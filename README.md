@@ -47,6 +47,25 @@ L'hôte peut créer un lien de lecture public (`#/livre/:jeton`, table
 livre s'exporte aussi en Markdown ou s'imprime (et donc en PDF), un chapitre
 par page.
 
+Une partie peut avoir une suite (« Jouer la suite », `sequel_of` dans
+`POST /api/sessions`) : même univers, même personnage et même format. La suite
+hérite d'un récapitulatif de la partie d'origine (résumé ou actes, faits,
+quêtes, dernière scène), figé dans son prompt système. Elle reprend aussi les
+quêtes ouvertes et le sac. Si l'épisode a un livre, ce récapitulatif est
+rédigé d'après ses chapitres en un seul appel au modèle à la création de la
+suite, puis mémorisé ; le livre entier n'est jamais envoyé à chaque tour. Les
+pistes de fil rouge d'une suite prolongent l'épisode précédent. Les livres
+forment une saga : les chapitres se numérotent d'un tome à l'autre, on passe
+d'un tome au suivant, et le premier chapitre d'une suite enchaîne sur la fin
+du tome précédent.
+En cours de partie, l'hôte oriente le MJ depuis l'onglet « Mise en scène » du
+menu (`POST /api/sessions/:id/direction`) : il peut ajouter un événement à
+faire advenir ou revoir le fil rouge. Ces consignes passent par le contexte du
+tour et jamais par le prompt système, donc le cache tient.
+Le MJ peut enfin proposer, rarement, un choix décisif (`pivot` dans
+`scene_update`) qui s'affiche en cartes. Le serveur le rabat en options
+ordinaires s'il revient moins de 8 tours après le précédent, ou à une table.
+
 Sans connexion Cloudflare, `npx wrangler dev -c apps/api/wrangler.test.jsonc`
 sert l'API et les deux fronts sans les bindings distants (pas de RAG ni d'IA
 Workers). La vitrine du design system est sur `/v2/#/design`.

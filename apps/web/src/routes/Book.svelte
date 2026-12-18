@@ -40,6 +40,10 @@
   let selected = $state<number | "open">(0);
   let mode = $state<"read" | "cut">("read");
 
+  // Saga : une suite numérote ses chapitres à la suite des tomes précédents.
+  const saga = $derived(book?.saga ?? null);
+  const off = $derived(saga?.chapter_offset ?? 0);
+
   const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   async function load() {
@@ -110,7 +114,7 @@
   }
 
   function exportMarkdown() {
-    downloadText(`${fileSlug(bookTitle)}.md`, bookMarkdown(bookTitle, chapters));
+    downloadText(`${fileSlug(bookTitle)}.md`, bookMarkdown(bookTitle, chapters, null, off));
   }
 
   function pick(target: number | "open") {
@@ -294,8 +298,14 @@
 <div class="book">
   <header class="head">
     <div>
-      <Eyebrow text={title ? `${title} · Le livre` : "Le livre"} />
+      <Eyebrow text={`${title ? `${title} · ` : ""}Le livre${(saga?.episode ?? 1) > 1 ? ` · Tome ${saga?.episode}` : ""}`} />
       <h1>Le livre de la partie</h1>
+      {#if saga?.previous || saga?.next}
+        <nav class="saga" aria-label="La saga">
+          {#if saga.previous}<a class="link" href={`#/partie/${saga.previous.id}/livre`}>← Tome {saga.previous.episode}</a>{/if}
+          {#if saga.next}<a class="link" href={`#/partie/${saga.next.id}/livre`}>Tome {saga.next.episode} →</a>{/if}
+        </nav>
+      {/if}
     </div>
     <div class="head-actions">
       {#if mode === "read"}
@@ -355,7 +365,7 @@
             {#each chapters as c (c.chapter_index)}
               <li>
                 <button type="button" class:on={selected === c.chapter_index} onclick={() => pick(c.chapter_index)}>
-                  <span class="num">{c.chapter_index + 1}</span>
+                  <span class="num">{off + c.chapter_index + 1}</span>
                   <span class="t">{c.title}</span>
                   {#if !c.text_md}<span class="todo" title="Pas encore écrit">·</span>{/if}
                 </button>
@@ -374,7 +384,7 @@
 
         <article class="page">
           {#if current}
-            <p class="label">Chapitre {current.chapter_index + 1}</p>
+            <p class="label">Chapitre {off + current.chapter_index + 1}</p>
             {#if editing}
               <input class="title-input" bind:value={editing.title} aria-label="Titre du chapitre" maxlength="120" />
             {:else}
@@ -447,7 +457,7 @@
               <form class="close" onsubmit={(e) => { e.preventDefault(); void closeChapter(); }}>
                 <label for="new-title">Clore un chapitre avec tout ce qui précède</label>
                 <div class="close-row">
-                  <input id="new-title" bind:value={newTitle} placeholder={`Chapitre ${chapters.length + 1}`} maxlength="120" />
+                  <input id="new-title" bind:value={newTitle} placeholder={`Chapitre ${off + chapters.length + 1}`} maxlength="120" />
                   <Button type="submit" loading={saving}>Clore le chapitre</Button>
                 </div>
               </form>
@@ -498,12 +508,12 @@
             {@const end = e.index + 1}
             {#if cuts.has(end)}
               <li class="cut">
-                <span class="cut-label">Fin du chapitre {cutNumber(end)}</span>
+                <span class="cut-label">Fin du chapitre {off + cutNumber(end)}</span>
                 <input
                   value={cuts.get(end)}
                   oninput={(ev) => renameCut(end, ev.currentTarget.value)}
-                  placeholder={`Chapitre ${cutNumber(end)}`}
-                  aria-label={`Titre du chapitre ${cutNumber(end)}`}
+                  placeholder={`Chapitre ${off + cutNumber(end)}`}
+                  aria-label={`Titre du chapitre ${off + cutNumber(end)}`}
                   maxlength="120"
                 />
                 <button type="button" class="uncut" aria-label="Retirer cette coupure" onclick={() => toggleCut(end)}><Icon name="close" size={14} /></button>
@@ -524,7 +534,7 @@
   {#each chapters as c (c.chapter_index)}
     {#if c.text_md}
       <section>
-        <p class="label">Chapitre {c.chapter_index + 1}</p>
+        <p class="label">Chapitre {off + c.chapter_index + 1}</p>
         <h2>{c.title}</h2>
         <div class="story">{@html chapterHtml(c.text_md)}</div>
       </section>
@@ -622,6 +632,12 @@
     max-width: 1120px;
     margin: 0 auto;
     padding: var(--lf-space-10) var(--lf-space-8) var(--lf-space-16);
+  }
+  .saga {
+    display: flex;
+    gap: var(--lf-space-4);
+    margin-top: var(--lf-space-2);
+    font-size: var(--lf-text-sm);
   }
   .head {
     display: flex;
