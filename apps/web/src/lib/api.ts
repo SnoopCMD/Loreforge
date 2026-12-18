@@ -37,6 +37,8 @@ export interface SessionCard {
   role: "host" | "player" | string;
   created_at: number;
   finished_at: number | null;
+  /** Partie dont celle-ci est la suite, s'il y en a une. */
+  sequel_of?: string | null;
 }
 
 /** Erreur API lisible : `code` est la clé renvoyée par le Worker. */
@@ -150,6 +152,11 @@ const MESSAGES: Record<string, string> = {
   invalid_cuts: "Ce découpage ne tient pas : les chapitres doivent se suivre.",
   plan_failed: "Le MJ n'a pas pu proposer de découpage. Réessayez.",
   chapter_failed: "L'écriture du chapitre s'est interrompue. Réessayez.",
+  too_many_events: "Trois événements attendent déjà : laissez le MJ les amener avant d'en ajouter.",
+  invalid_event: "Décrivez l'événement en quelques mots.",
+  event_not_found: "Le MJ a déjà reçu cet événement : il ne peut plus être retiré.",
+  sequel_source_not_found: "Cette partie est introuvable, ou vous n'en êtes pas l'hôte.",
+  sequel_source_unavailable: "La partie d'origine est injoignable. Réessayez dans un instant.",
 };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -847,6 +854,19 @@ export interface Hotspot {
   target: string | null;
 }
 
+/** Une voie d'un choix décisif : une carte à l'écran. */
+export interface PivotOption {
+  name: string;
+  pitch: string;
+  /** Ce que le joueur « dit » en la prenant. */
+  action: string;
+}
+
+export interface Pivot {
+  title: string;
+  options: PivotOption[];
+}
+
 export interface ChoiceGroup {
   character: string | null;
   /** Personnage visé (à une table) ; null quand le groupe vaut pour tous. */
@@ -860,6 +880,8 @@ export interface SceneView {
   present: string[];
   hotspots: Hotspot[];
   choices: ChoiceGroup[];
+  /** Choix décisif (rare) : des cartes à la place des options. */
+  pivot?: Pivot | null;
   refs: { location: EntityRef | null; present: EntityRef[] } | null;
   /** Interlocuteurs d'une conversation en cours, à rouvrir à la reprise. */
   talk?: string[] | null;
@@ -880,6 +902,11 @@ export interface SessionState {
   bible_id: string;
   format: string;
   trame: string | null;
+  /** Ajouts de l'auteur en cours de partie : fil rouge en vigueur, événements. */
+  direction?: Direction;
+  /** Partie dont celle-ci est la suite, et son rang dans la saga. */
+  sequel_of?: string | null;
+  episode?: number;
   character: { name: string; sheet: unknown } | null;
   souffle: number;
   souffle_max: number;
@@ -1043,6 +1070,32 @@ export const createSession = (
   );
 
 export const getSessionState = (id: string) => request<SessionState>(`/sessions/${id}/state`);
+
+/** « Jouer la suite » : même univers, même personnage, même format. */
+export const createSequel = (sessionId: string) =>
+  request<{ session_id: string; setup_questions: string[]; mode: string }>(
+    "/sessions",
+    json("POST", { sequel_of: sessionId }),
+  );
+
+export interface DirectionEvent {
+  id: string;
+  text: string;
+  created_at: number;
+  /** Pas encore reçu par le MJ : il l'amènera au prochain tour. */
+  pending: boolean;
+}
+
+export interface Direction {
+  trame: string | null;
+  events: DirectionEvent[];
+}
+
+/** Oriente une partie en cours : événement à amener, fil rouge revu, retrait. */
+export const setDirection = async (
+  id: string,
+  body: { event?: string; trame?: string | null; cancel_event?: string },
+) => (await request<{ direction: Direction }>(`/sessions/${id}/direction`, json("POST", body))).direction;
 
 export const getSessionPalette = async (id: string) =>
   (await request<{ palette: { name?: string; colors: Record<string, string> } | null }>(`/sessions/${id}/palette`)).palette;

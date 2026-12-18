@@ -64,6 +64,14 @@
   });
   const visible = $derived(game.talk ? [] : blocks);
   const options = $derived(scene?.choices.flatMap((g) => g.options) ?? []);
+  /** Choix décisif : rare, il se joue en cartes, à l'écran (jamais caché au tiroir). */
+  const pivot = $derived(scene?.pivot?.options.length ? scene.pivot : null);
+  let picked = $state<number | null>(null);
+  $effect(() => {
+    // Nouveau choix (ou plus de choix) : rien n'est présélectionné.
+    void pivot;
+    picked = null;
+  });
   const roll = $derived(game.pendingRoll);
   const canAct = $derived(!game.busy && !roll && !game.rolling);
 
@@ -431,6 +439,37 @@
           </button>
         </div>
       {:else}
+        {#if pivot && canAct}
+          <section class="pivot" aria-label={pivot.title} in:fly={{ y: 14, duration: 320 }}>
+            <p class="pivot-eyebrow"><Icon name="sparkle" size={14} /> Choix décisif</p>
+            <h2 class="pivot-title">{pivot.title}</h2>
+            <ul class="pivot-cards">
+              {#each pivot.options as option, i (option.name)}
+                <li in:fly={{ y: 10, duration: 280, delay: i * 70 }}>
+                  <button
+                    type="button"
+                    class="pivot-card"
+                    class:picked={picked === i}
+                    aria-pressed={picked === i}
+                    onclick={() => (picked = picked === i ? null : i)}
+                  >
+                    <span class="pivot-name">{option.name}</span>
+                    {#if option.pitch}<span class="pivot-pitch">{option.pitch}</span>{/if}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+            <div class="pivot-confirm">
+              {#if picked !== null}
+                <button type="button" class="pivot-go" onclick={() => game.act(pivot.options[picked!].action)}>
+                  Choisir {pivot.options[picked].name}
+                </button>
+              {:else}
+                <span class="pivot-hint">Ce choix comptera pour la suite. Touchez une carte, ou écrivez votre propre voie.</span>
+              {/if}
+            </div>
+          </section>
+        {/if}
         {#if options.length && canAct && !narrow}
           <ol class="choices">
             {#each options as option, i (option)}
@@ -1111,6 +1150,114 @@
     gap: var(--lf-space-2);
     list-style: none;
     padding: 0;
+  }
+
+  /* ── Choix décisif ── */
+  .pivot {
+    display: grid;
+    gap: var(--lf-space-2);
+  }
+  .pivot-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--lf-space-1);
+    margin: 0;
+    font-family: var(--lf-font-label);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--lf-accent);
+  }
+  .pivot-title {
+    margin: 0;
+    font-family: var(--lf-font-story);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .pivot-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: var(--lf-space-2);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .pivot-cards li {
+    display: flex;
+  }
+  .pivot-card {
+    display: grid;
+    align-content: start;
+    gap: var(--lf-space-1);
+    width: 100%;
+    padding: var(--lf-space-3) var(--lf-space-4);
+    border: 1px solid var(--lf-border-strong);
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-surface);
+    color: var(--lf-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color var(--lf-dur-fast) var(--lf-ease),
+      background var(--lf-dur-fast) var(--lf-ease),
+      transform var(--lf-dur-fast) var(--lf-ease);
+  }
+  .pivot-card:hover {
+    border-color: var(--lf-accent);
+    transform: translateY(-2px);
+  }
+  .pivot-card.picked {
+    border-color: var(--lf-accent);
+    background: var(--lf-accent-soft);
+    box-shadow: 0 0 0 1px var(--lf-accent);
+  }
+  .pivot-name {
+    font-family: var(--lf-font-story);
+    font-size: 1.08rem;
+    font-weight: 700;
+  }
+  .pivot-pitch {
+    font-size: 0.9rem;
+    line-height: 1.4;
+    color: var(--lf-text-muted);
+  }
+  .pivot-confirm {
+    display: flex;
+    align-items: center;
+    min-height: 2.4rem;
+  }
+  .pivot-hint {
+    font-size: 0.85rem;
+    color: var(--lf-text-muted);
+  }
+  .pivot-go {
+    padding: var(--lf-space-2) var(--lf-space-5);
+    border: 0;
+    border-radius: var(--lf-radius-md);
+    background: var(--lf-accent);
+    color: var(--lf-on-accent);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  @media (max-width: 600px) {
+    /* Les cartes défilent de côté : le récit garde l'écran. */
+    .pivot-cards {
+      display: flex;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      padding: 3px 1px var(--lf-space-1);
+    }
+    .pivot-cards li {
+      flex: 0 0 72%;
+      scroll-snap-align: start;
+    }
+    .pivot-title {
+      font-size: 1.1rem;
+    }
   }
   .choices button {
     display: flex;

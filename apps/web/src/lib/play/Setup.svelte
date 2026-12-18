@@ -56,7 +56,7 @@
 
 <div class="setup">
   <div class="sheet" in:fly={{ y: 16, duration: 400 }}>
-    <Eyebrow text={`${title} · Mise en place`} />
+    <Eyebrow text={`${title}${(game.state?.episode ?? 1) > 1 ? ` · Épisode ${game.state?.episode}` : ""} · Mise en place`} />
 
     {#if step === "trame"}
       <h1>Le fil rouge</h1>

@@ -71,7 +71,7 @@ export const SCENE_TOOL: Anthropic.Tool = {
     // Ordre voulu : le modèle remplit les propriétés dans l'ordre du schéma.
     // Si la sortie est coupée (plafond de tokens), ce sont alors le décor et
     // les éléments cliquables qui manquent — jamais les options ni le jet.
-    required: ["choices", "roll", "patch", "location", "present", "hotspots"],
+    required: ["choices", "pivot", "roll", "patch", "location", "present", "hotspots"],
     properties: {
       choices: {
         type: "array",
@@ -84,6 +84,33 @@ export const SCENE_TOOL: Anthropic.Tool = {
           properties: {
             character: seat,
             options: { ...strList, description: "2 ou 3 options, première personne, présent." },
+          },
+        },
+      },
+      pivot: {
+        type: "array",
+        description:
+          "Choix décisif : presque toujours VIDE. Au plus un élément, seulement quand la fiction amène un embranchement qui engage durablement la suite. Si présent, choices est vide.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["title", "options"],
+          properties: {
+            title: { type: "string", description: "L'enjeu du choix, en quelques mots." },
+            options: {
+              type: "array",
+              description: "2 à 4 voies, toutes jouables et toutes intéressantes.",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["name", "pitch", "action"],
+                properties: {
+                  name: { type: "string", description: "Nom court de la voie (un compagnon, un camp, un chemin…)." },
+                  pitch: { type: "string", description: "Une ou deux phrases : ce qu'elle promet, ce qu'elle coûte." },
+                  action: { type: "string", description: "La réponse du joueur s'il la prend : première personne, présent." },
+                },
+              },
+            },
           },
         },
       },
@@ -226,6 +253,20 @@ export interface Hotspot {
   target: string | null;
 }
 
+/** Une voie d'un choix décisif : une carte à l'écran. */
+export interface PivotOption {
+  name: string;
+  pitch: string;
+  /** Ce que le joueur « dit » en la prenant : envoyé comme son action. */
+  action: string;
+}
+
+/** Choix décisif (style « choisis ton compagnon ») : rare, jamais forcé. */
+export interface Pivot {
+  title: string;
+  options: PivotOption[];
+}
+
 export interface ChoiceGroup {
   /** null en solo : les options vont au seul joueur. */
   character: string | null;
@@ -238,6 +279,7 @@ export interface Scene {
   present: string[];
   hotspots: Hotspot[];
   choices: ChoiceGroup[];
+  pivot: Pivot | null;
   roll: { character: string | null; request: RollRequest } | null;
   patch: {
     souffle: Array<{ character: string | null; delta: number }>;
@@ -284,6 +326,8 @@ export function normalizeScene(input: unknown): Scene {
     if (choices.length >= MAX_GROUPS) break;
   }
 
+  const pivot = normalizePivot(list(raw.pivot)[0]);
+
   const rawRoll = list(raw.roll)[0] as Record<string, unknown> | undefined;
   const roll = rawRoll
     ? {
@@ -314,9 +358,14 @@ export function normalizeScene(input: unknown): Scene {
     // Un jet suspend le tour de celui qui lance : l'issue fera la suite, ses
     // options n'ont pas lieu d'être (le modèle en propose parfois quand même).
     // En solo, toutes ; à une table, seulement celles du lanceur.
+    // Un choix décisif tient lieu d'options : les cartes, et rien à côté.
+    // Un jet passe avant lui (le choix attendra que l'issue soit connue).
     choices: roll
       ? choices.filter((g) => roll.character && g.character && g.character !== roll.character)
-      : choices,
+      : pivot
+        ? []
+        : choices,
+    pivot: roll ? null : pivot,
     roll,
     patch: {
       souffle: list(patch.souffle)
@@ -359,6 +408,39 @@ export function normalizeScene(input: unknown): Scene {
       turn_mode,
       scene_break: patch.scene_break === true,
     },
+  };
+}
+
+const MAX_PIVOT_OPTIONS = 4;
+
+function normalizePivot(input: unknown): Pivot | null {
+  if (!input || typeof input !== "object") return null;
+  const o = input as Record<string, unknown>;
+  const options: PivotOption[] = [];
+  for (const x of list(o.options)) {
+    const v = (x ?? {}) as Record<string, unknown>;
+    const name = text(v.name, 80);
+    const action = text(v.action, 300);
+    if (!name || !action) continue;
+    options.push({ name, pitch: text(v.pitch, 400), action });
+    if (options.length >= MAX_PIVOT_OPTIONS) break;
+  }
+  // Un choix à une seule voie n'en est pas un.
+  if (options.length < 2) return null;
+  return { title: text(o.title, 120) || "Un choix décisif", options };
+}
+
+/**
+ * Le choix décisif rendu en options ordinaires : quand il tombe trop tôt après
+ * le précédent, ou à une table (l'écran de table n'a pas de cartes). Le joueur
+ * garde les mêmes voies, sans la mise en scène.
+ */
+export function demotePivot(scene: Scene): Scene {
+  if (!scene.pivot) return scene;
+  return {
+    ...scene,
+    choices: [{ character: null, options: scene.pivot.options.map((o) => o.action).slice(0, MAX_OPTIONS) }],
+    pivot: null,
   };
 }
 
@@ -414,7 +496,11 @@ export function renderChoices(choices: ChoiceGroup[]): string {
 
 /** La scène propose-t-elle une suite au joueur (options ou jet) ? */
 export function sceneIsOpen(scene: Scene): boolean {
-  return scene.roll !== null || scene.choices.some((g) => g.options.length >= 2);
+  return (
+    scene.roll !== null ||
+    scene.pivot !== null ||
+    scene.choices.some((g) => g.options.length >= 2)
+  );
 }
 
 /**

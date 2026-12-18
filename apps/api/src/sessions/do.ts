@@ -83,6 +83,17 @@ import {
 import { listEntries } from "../codex/db";
 import { assembleMessages } from "./history";
 import {
+  buildDirectionContext,
+  markDelivered,
+  normalizeEvent,
+  readDirection,
+  buildPreviously,
+  MAX_PENDING_EVENTS,
+  PIVOT_COOLDOWN_TURNS,
+  type Direction,
+} from "./continuity";
+import {
+  demotePivot,
   normalizeScene,
   renderChoices,
   repairJson,
@@ -295,6 +306,11 @@ interface SessionMeta {
   status: "lobby" | "setup" | "playing" | "finished";
   /** "solo" | "table" — pilote la politique de tour, l'UI et les permissions. */
   mode: string;
+  /** Suite : la partie précédente et ce qu'elle a laissé, figé à l'init. */
+  sequelOf?: string | null;
+  previously?: string | null;
+  /** Rang dans la saga : 1 pour une partie sans parent. */
+  episode?: number;
 }
 
 interface StoredTurn {
@@ -399,6 +415,12 @@ interface InitPayload {
   trame: string | null;
   mode?: string;
   opening?: Opening | null;
+  /** Suite d'une partie : son id, le récapitulatif hérité, son rang. */
+  sequelOf?: string | null;
+  previously?: string | null;
+  episode?: number;
+  /** Quêtes ouvertes et objets que le personnage emporte dans la suite. */
+  carryJournal?: Journal | null;
 }
 
 /** Curseur de rattrapage « époque:numéro », ou null s'il est absent ou illisible. */
@@ -533,6 +555,12 @@ export class GameSession extends DurableObject<Env> {
         characterId: request.headers.get("x-lf-character-id") || null,
       };
 
+      if (request.method === "GET" && path === "/sequel-source") {
+        return await this.sequelSource(meta);
+      }
+      if (request.method === "POST" && path === "/direction") {
+        return await this.setDirection(meta, await readJson(request));
+      }
       if (request.method === "GET" && path === "/lore") {
         return await this.lore(meta, new URL(request.url));
       }
@@ -710,6 +738,13 @@ export class GameSession extends DurableObject<Env> {
       // Une table naît en lobby ; le solo démarre directement sa mise en place.
       status: payload.mode === "table" ? "lobby" : "setup",
       mode: payload.mode === "table" ? "table" : "solo",
+      ...(payload.sequelOf
+        ? {
+            sequelOf: payload.sequelOf,
+            previously: payload.previously ?? null,
+            episode: Math.max(2, Math.floor(payload.episode ?? 2)),
+          }
+        : {}),
     };
     const state = initialGameState(payload.characterId);
     // Arbre de compétences persistant : les acquis repartent avec LE
@@ -740,6 +775,9 @@ export class GameSession extends DurableObject<Env> {
       act_index: 0,
       act_start_index: 0,
       closed_acts: [] as ClosedAct[],
+      // Une suite repart avec ses quêtes ouvertes et son sac : l'inventaire
+      // n'est pas retiré de la fiche une seconde fois.
+      ...(payload.carryJournal ? { journal: payload.carryJournal } : {}),
     });
 
     return json({ setup_questions: questions });
@@ -955,7 +993,7 @@ export class GameSession extends DurableObject<Env> {
     // Le passage en 'playing' n'est commité qu'à la fin de la génération : une
     // scène 1 interrompue laisse la session en 'setup', donc rejouable via
     // POST /setup (le dernier état validé reste l'avant-setup, §résilience).
-    const stored = buildSetupMessage(questions, answers, meta.opening);
+    const stored = buildSetupMessage(questions, answers, meta.opening, Boolean(meta.previously));
     try {
       const res = await this.generate(
         meta,
@@ -1658,7 +1696,11 @@ export class GameSession extends DurableObject<Env> {
       // cet univers sans un aller-retour de plus.
       bible_id: meta.bibleId,
       format: meta.format,
-      trame: meta.trame,
+      trame: await this.liveTrame(meta),
+      // Ajouts de l'auteur en cours de partie (événements, fil rouge revu).
+      direction: this.publicDirection(meta, readDirection(await this.ctx.storage.get("direction"))),
+      sequel_of: meta.sequelOf ?? null,
+      episode: meta.episode ?? 1,
       character: meta.characterName
         ? { name: meta.characterName, sheet: safeParse(meta.characterSheet) }
         : null,
@@ -2812,6 +2854,16 @@ export class GameSession extends DurableObject<Env> {
           );
         }
         if (sceneInput) scene = normalizeScene(sceneInput);
+        // Choix décisif : jamais à une table (pas de cartes là-bas), et jamais
+        // deux de suite — trop tôt après le précédent, il redevient une simple
+        // série d'options. Le MJ est prévenu, mais le serveur tranche.
+        if (scene?.pivot) {
+          const lastPivot = (await this.ctx.storage.get<number>("last_pivot_turn")) ?? null;
+          const thisTurn = (state.turn_count ?? 0) + 1;
+          if (table || (lastPivot !== null && thisTurn - lastPivot < PIVOT_COOLDOWN_TURNS)) {
+            scene = demotePivot(scene);
+          }
+        }
         // En conversation, les répliques suffisent : pas d'éléments de décor.
         if (scene && talk && talk.phase !== "close") scene = { ...scene, hotspots: [] };
       }
@@ -2827,7 +2879,8 @@ export class GameSession extends DurableObject<Env> {
         choixPour = shown.choices
           .map((g) => (g as { character_id?: string | null }).character_id)
           .filter((k): k is string => Boolean(k));
-        const options = renderChoices(shown.choices);
+        // Ancien front : un choix décisif s'y lit comme des options en puces.
+        const options = renderChoices(shown.pivot ? demotePivot(shown).choices : shown.choices);
         if (options) {
           const joined = (raw.trim() ? "\n\n" : "") + options;
           await send("narration", { text: joined });
@@ -2859,6 +2912,7 @@ export class GameSession extends DurableObject<Env> {
           present: scene.present,
           hotspots: scene.hotspots,
           choices: shown.choices,
+          pivot: shown.pivot,
           refs,
           // Conversation en cours, pour la rouvrir à la reprise.
           talk: talk && talk.phase !== "close" ? talk.with : null,
@@ -2964,7 +3018,19 @@ export class GameSession extends DurableObject<Env> {
         state: frais,
         inventions,
         ...(becomePlaying ? { meta } : {}),
+        ...(scene?.pivot ? { last_pivot_turn: frais.turn_count } : {}),
       });
+      // Les événements de l'auteur remis au MJ pour ce tour sont désormais
+      // dans l'histoire : ils ne lui seront plus présentés comme à venir.
+      {
+        const direction = readDirection(await this.ctx.storage.get("direction"));
+        if (direction.events.some((e) => e.delivered_turn === null)) {
+          await this.ctx.storage.put(
+            "direction",
+            markDelivered(direction, this.directionSentAt, frais.turn_count),
+          );
+        }
+      }
       if (becomePlaying) {
         await this.env.DB.prepare(
           `UPDATE game_sessions SET status = 'playing' WHERE id = ?`,
@@ -3218,6 +3284,130 @@ export class GameSession extends DurableObject<Env> {
       sceneSheets: buildSceneSheets(refs, await this.ensureCodex(meta.bibleId)),
       journal: buildJournalContext(readJournal(await this.ctx.storage.get("journal"))),
       turnOrder: await this.turnOrderContext(meta),
+      direction: await this.directionContext(meta, state),
+    });
+  }
+
+  /**
+   * Instant où les consignes de l'auteur ont été remises au MJ : à la fin du
+   * tour, seuls les événements arrivés AVANT sont marqués reçus (un événement
+   * ajouté pendant la narration attend le tour suivant).
+   */
+  private directionSentAt = 0;
+
+  private async directionContext(meta: SessionMeta, state: GameState): Promise<string> {
+    this.directionSentAt = Date.now();
+    return buildDirectionContext({
+      direction: readDirection(await this.ctx.storage.get("direction")),
+      initialTrame: meta.trame,
+      turn: (state.turn_count ?? 0) + 1,
+      lastPivotTurn: (await this.ctx.storage.get<number>("last_pivot_turn")) ?? null,
+    });
+  }
+
+  /** Fil rouge en vigueur : celui revu en cours de partie, sinon celui de l'init. */
+  private async liveTrame(meta: SessionMeta): Promise<string | null> {
+    const d = readDirection(await this.ctx.storage.get("direction"));
+    return d.trame !== undefined ? d.trame : meta.trame;
+  }
+
+  /**
+   * L'auteur oriente une partie EN COURS : un événement à faire advenir, ou un
+   * fil rouge revu. Rien ne touche au prompt système (son cache tient) : tout
+   * passe par le contexte du tour suivant.
+   */
+  private async setDirection(meta: SessionMeta, body: unknown): Promise<Response> {
+    if (meta.status !== "playing") {
+      return json({ error: "invalid_status", status: meta.status }, 409);
+    }
+    const b = (body ?? {}) as { trame?: unknown; event?: unknown; cancel_event?: unknown };
+    const direction = readDirection(await this.ctx.storage.get("direction"));
+    let changed = false;
+
+    if (b.trame !== undefined) {
+      const trame = normalizeTrame(b.trame);
+      if (trame === undefined) return json({ error: "invalid_trame" }, 400);
+      direction.trame = trame;
+      changed = true;
+      await this.env.DB.prepare(`UPDATE game_sessions SET trame = ? WHERE id = ?`)
+        .bind(trame, meta.sessionId)
+        .run();
+    }
+    if (b.event !== undefined) {
+      const text = normalizeEvent(b.event);
+      if (!text) return json({ error: "invalid_event" }, 400);
+      if (direction.events.filter((e) => e.delivered_turn === null).length >= MAX_PENDING_EVENTS) {
+        return json({ error: "too_many_events" }, 409);
+      }
+      direction.events.push({ id: crypto.randomUUID(), text, created_at: Date.now(), delivered_turn: null });
+      changed = true;
+    }
+    if (typeof b.cancel_event === "string") {
+      // Seul un événement que le MJ n'a pas encore reçu peut être retiré.
+      const before = direction.events.length;
+      direction.events = direction.events.filter(
+        (e) => !(e.id === b.cancel_event && e.delivered_turn === null),
+      );
+      if (direction.events.length === before) return json({ error: "event_not_found" }, 404);
+      changed = true;
+    }
+    if (!changed) return json({ error: "nothing_to_change" }, 400);
+    // L'historique reste court : les 20 derniers suffisent à l'écran.
+    direction.events = direction.events.slice(-20);
+    await this.ctx.storage.put("direction", direction);
+    return json({ direction: this.publicDirection(meta, direction) });
+  }
+
+  private publicDirection(meta: SessionMeta, direction: Direction) {
+    return {
+      trame: direction.trame !== undefined ? direction.trame : meta.trame,
+      events: direction.events.map((e) => ({
+        id: e.id,
+        text: e.text,
+        created_at: e.created_at,
+        pending: e.delivered_turn === null,
+      })),
+    };
+  }
+
+  /**
+   * Ce qu'une suite hérite de cette partie : son histoire résumée, ses faits,
+   * ses quêtes ouvertes et son sac. Lu par la route de création de la suite.
+   */
+  private async sequelSource(meta: SessionMeta): Promise<Response> {
+    const state = await this.loadState(meta);
+    const journal = readJournal(await this.ctx.storage.get("journal"));
+    const row = await this.env.DB.prepare(`SELECT summary_md FROM game_sessions WHERE id = ?`)
+      .bind(meta.sessionId)
+      .first<{ summary_md: string | null }>();
+    const last = (await this.listAllTurns(undefined, 4)).filter((t) => t.role === "assistant").at(-1);
+    const previously = buildPreviously({
+      bibleTitle: meta.bibleTitle,
+      characterName: meta.characterName,
+      trame: await this.liveTrame(meta),
+      summaryMd: row?.summary_md ?? null,
+      acts: await this.closedActs(),
+      facts: state.facts,
+      journal,
+      lastNarration: last ? stripGmTags(last.model_text ?? last.text) : null,
+    });
+    // Le sac et les quêtes ouvertes passent dans la suite ; les lieux et les
+    // rencontres repartent de zéro (ils se rempliront en jouant).
+    const carryJournal: Journal = {
+      places: [],
+      people: [],
+      quests: journal.quests
+        .filter((q) => q.status === "active")
+        .map((q) => ({ ...q, first_turn: 0, updated_turn: 0 })),
+      items: journal.items.map((i) => ({ ...i, first_turn: 0 })),
+      seeded: journal.seeded || journal.items.length > 0,
+    };
+    return json({
+      previously,
+      carry_journal: carryJournal,
+      episode: (meta.episode ?? 1) + 1,
+      trame: await this.liveTrame(meta),
+      status: meta.status,
     });
   }
 
@@ -3805,6 +3995,8 @@ export class GameSession extends DurableObject<Env> {
           characterSheet: meta.characterSheet,
           format: meta.format,
           trame: meta.trame,
+          previously: meta.previously ?? null,
+          episode: meta.episode ?? 1,
         }),
         cache_control: CACHE_CONTROL,
       },
@@ -3833,9 +4025,9 @@ export class GameSession extends DurableObject<Env> {
       this.env,
       meta.bibleId,
       canon,
-      storedText || (meta.trame ?? meta.bibleTitle),
+      storedText || ((await this.liveTrame(meta)) ?? meta.bibleTitle),
       {
-        trame: meta.trame,
+        trame: await this.liveTrame(meta),
         names: [
           ...(meta.characterName ? [meta.characterName] : []),
           ...state.facts.slice(-5),

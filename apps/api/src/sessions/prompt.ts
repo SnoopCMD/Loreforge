@@ -8,6 +8,7 @@ import {
   type RichnessScores,
 } from "../richness/logic";
 import { seatLabel, type SeatKey } from "./seats";
+import { previouslyBlock, SEQUEL_OPENING } from "./continuity";
 import {
   characterState,
   describeOutcome,
@@ -155,6 +156,10 @@ export interface SystemPromptInput {
   characterSheet: string | null; // JSON brut de characters.sheet_json
   format: string;
   trame: string | null;
+  /** Suite d'une partie : ce qui s'y est passé, figé à l'init. */
+  previously?: string | null;
+  /** Rang de cette partie dans la saga (1 = la toute première). */
+  episode?: number;
 }
 
 /**
@@ -323,7 +328,7 @@ Quand la fiction consomme ou rend du Souffle, ajoute-le dans patch.souffle
 chiffres. Aux ruptures de scène, mets patch.scene_break à true.${input.multiplayer ? TABLE_RULES : ""}
 
 Partie : format ${input.format}.
-${trameBlock}
+${trameBlock}${previouslyBlock(input.previously, input.episode)}
 ${character}
 
 == COMPÉTENCES DU PERSONNAGE (mémoire longue) ==
@@ -396,8 +401,31 @@ pour le joueur ; c'est lui qui dessine l'écran de jeu.
   sortie vers un autre lieu (travel, target = le lieu visé). Label court, à
   l'infinitif (« Parler au garde »). Le joueur les touche sur l'écran (portrait,
   carte) : ne répète pas ce que disent les choices.
-- choices : 2 ou 3 options. JAMAIS zéro, sauf si roll suspend le tour : l'issue
-  du jet fera la suite, et les options reviennent au tour suivant.
+- choices : 2 ou 3 options. JAMAIS zéro, sauf si roll suspend le tour (l'issue
+  du jet fera la suite, et les options reviennent au tour suivant) ou si pivot
+  propose un choix décisif.
+- pivot : PRESQUE TOUJOURS VIDE. C'est le grand embranchement, celui que le
+  joueur se rappellera : choisir son compagnon parmi trois, rallier un camp,
+  prêter un serment, prendre un chemin sans retour. Le choix du premier
+  compagnon dans un jeu de dresseurs en est l'exemple type.
+  Ne le propose QUE si toutes ces conditions tiennent :
+  · la fiction vient de l'amener d'elle-même (un PNJ tend les trois œufs, la
+    route se sépare, l'ultimatum tombe) — jamais plaqué sur une scène qui ne
+    le demande pas ;
+  · il engage DURABLEMENT la suite : chaque voie change ce qui vient ensuite ;
+  · il est cohérent avec le canon, le ton et le fil rouge de la partie.
+  Au plus un par acte, et souvent aucun : une partie entière sans choix
+  décisif est normale. Si le CONTEXTE DU TOUR signale un choix décisif récent,
+  pivot reste vide. Dans le doute, laisse-le vide : des choices ordinaires
+  valent toujours mieux qu'un choix décisif forcé.
+  Forme : un title (l'enjeu), 2 à 4 options, chacune avec name (court),
+  pitch (ce qu'elle promet et ce qu'elle coûte, sans tout dévoiler) et action
+  (la réponse du joueur, à la première personne). Toutes les voies doivent
+  être jouables et désirables : pas de piège évident ni de « bon » choix.
+  La narration met le choix en scène (les trois créatures sous les yeux du
+  personnage), sans lister les voies : les cartes s'en chargent. Choices
+  reste vide. Au tour suivant, consigne le choix fait dans patch.facts et
+  fais-le compter.
 - roll, patch : voir les règles de jeu ci-dessus ; listes vides et turn_mode
   « unchanged » quand rien ne change.
 
@@ -458,6 +486,9 @@ personnage pouvant agir — 2 ou 3 options chacun, taillées pour CE personnage
 (sa fiche, sa position dans la scène, ce qu'il vient de faire). Son siège dans
 character décide à qui vont les options.
 
+pivot reste toujours vide à une table : un choix décisif s'y joue en
+options ordinaires, dans le groupe de chacun.
+
 Les trois règles du solo tiennent ici aussi, et n'admettent pas d'exception :
 première personne (« J'écoute derrière la porte »), actions du personnage
 nommé UNIQUEMENT — jamais la réaction d'un PNJ — et rien de tout cela annoncé
@@ -499,6 +530,8 @@ export function buildTurnContext(
     journal?: string;
     /** Tour par tour à une table : l'ordre, et qui aura la main. */
     turnOrder?: string;
+    /** Ajouts de l'auteur en cours de partie (fil rouge revu, événements). */
+    direction?: string;
   } = {},
 ): string {
   const facts = state.facts.length
@@ -538,7 +571,7 @@ ${opts.sceneSheets}
 ${fiches}
 ${opts.turnOrder ? opts.turnOrder + "\n" : ""}Faits établis (jamais contredits) :
 ${facts}
-${opts.journal ? opts.journal + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
+${opts.journal ? opts.journal + "\n" : ""}${opts.direction ? opts.direction + "\n" : ""}${excerptsBlock}${sheetsBlock}[FIN DU CONTEXTE]`;
 }
 
 /** Un personnage à la table, tel que le contexte de tour le décrit au MJ. */
@@ -644,6 +677,7 @@ export function buildSetupMessage(
   questions: string[],
   answers: string[],
   opening?: Opening | null,
+  sequel = false,
 ): string {
   const qa = questions
     .map((q, i) => {
@@ -659,7 +693,7 @@ la fiction et passent dans patch.inventions, jamais dans un exposé (« Je
 décide que… »). Le joueur ne voit rien de cette mise en place.
 
 Ouvre la scène 1 : pose le décor, introduis le personnage joueur, puis
-termine par scene_update, comme à chaque tour.${opening ? openingLine(opening) : ""}`;
+termine par scene_update, comme à chaque tour.${opening ? openingLine(opening) : ""}${sequel ? SEQUEL_OPENING : ""}`;
 }
 
 // ── Garde-fou de fin de tour (§7) ─────────────────────────────────────────

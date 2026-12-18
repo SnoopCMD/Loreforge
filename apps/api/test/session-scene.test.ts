@@ -163,10 +163,10 @@ describe("scene_update tronquée", () => {
     hotspots: [{ label: "Parler à Maëlle", kind: "talk", target: "Maëlle Varn" }],
   });
 
-  it("place les options et le jet en tête du schéma", () => {
+  it("place les options, le choix décisif et le jet en tête du schéma", () => {
     const required = (SCENE_TOOL.input_schema as { required: string[] }).required;
-    expect(required.slice(0, 2)).toEqual(["choices", "roll"]);
-    expect(Object.keys(SCENE_TOOL.input_schema.properties as object).slice(0, 2)).toEqual(["choices", "roll"]);
+    expect(required.slice(0, 3)).toEqual(["choices", "pivot", "roll"]);
+    expect(Object.keys(SCENE_TOOL.input_schema.properties as object).slice(0, 3)).toEqual(["choices", "pivot", "roll"]);
   });
 
   it("récupère les options quelle que soit la coupure après elles", () => {

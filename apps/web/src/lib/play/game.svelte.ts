@@ -9,6 +9,7 @@ import {
   getSessionPalette,
   getSessionState,
   rollDice,
+  setDirection,
   type CodexEntry,
   type CodexLink,
   type WorldMap,
@@ -221,6 +222,21 @@ export class Game {
     }
   }
 
+  /**
+   * L'auteur oriente la partie en cours : un événement que le MJ amènera au
+   * prochain tour, un fil rouge revu, ou le retrait d'un événement pas encore
+   * reçu. Rend le message d'erreur, ou null.
+   */
+  async direct(body: { event?: string; trame?: string | null; cancel_event?: string }): Promise<string | null> {
+    try {
+      const direction = await setDirection(this.id, body);
+      if (this.state) this.state = { ...this.state, direction, trame: direction.trame };
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
   /** Clôt un chapitre du livre avec tout ce qui a été joué depuis le précédent. */
   async closeChapter(): Promise<void> {
     this.sceneBreak = false;
@@ -250,7 +266,7 @@ export class Game {
     if (playerText) this.feed.push({ kind: "player", text: playerText, talk });
     const previousScene = this.scene;
     // Les anciennes options disparaissent dès qu'on agit.
-    if (this.scene) this.scene = { ...this.scene, choices: [], hotspots: [] };
+    if (this.scene) this.scene = { ...this.scene, choices: [], pivot: null, hotspots: [] };
 
     let chunkStart = 0;
     let finished = false;
@@ -274,7 +290,7 @@ export class Game {
         scene: (s: SceneView) => {
           // Les options arrivent aussi en puces dans le dernier morceau de
           // narration (ancien front) : l'écran de scène les veut en boutons.
-          if (s.choices?.some((g) => g.options.length)) this.live = this.live.slice(0, chunkStart);
+          if (s.choices?.some((g) => g.options.length) || s.pivot?.options.length) this.live = this.live.slice(0, chunkStart);
           this.scene = s;
         },
         done: () => {
@@ -311,7 +327,7 @@ export class Game {
       this.closingAct = false;
       if (!finished && !this.error) this.error = "Le narrateur s'est interrompu. Relancez votre action.";
       // Tour raté : on rend les options d'avant pour rejouer.
-      if (this.error && this.scene && !this.scene.choices.length) this.scene = previousScene;
+      if (this.error && this.scene && !this.scene.choices.length && !this.scene.pivot) this.scene = previousScene;
       if (this.state && this.state.status === "setup" && finished) this.state = { ...this.state, status: "playing" };
     }
   }
