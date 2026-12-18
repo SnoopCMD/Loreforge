@@ -685,8 +685,21 @@ sessions.post("/:id/trame/suggest", async (c) => {
   // Les personnages déjà assis : un fil rouge qui ne leur donne rien à faire
   // ne sert à personne.
   const members = await listMembers(c.env.DB, found.row.id);
+  // Une suite : les pistes prolongent l'épisode précédent (récapitulatif figé
+  // dans le DO à la création de la suite).
+  let sequel: { previously: string | null; episode: number } = { previously: null, episode: 1 };
+  try {
+    const res = await c.env.GAME_SESSIONS.get(c.env.GAME_SESSIONS.idFromString(found.row.id)).fetch(
+      "https://do/previously",
+    );
+    if (res.ok) sequel = await res.json();
+  } catch (err) {
+    console.error(`[sessions] précédemment de ${found.row.id} :`, err);
+  }
   try {
     const trames = await suggestTrames(c.env.ANTHROPIC_API_KEY, {
+      previously: sequel.previously,
+      episode: sequel.episode,
       bibleTitle: bible.title,
       canonMd: bible.canon_md,
       format: found.row.format,

@@ -41,6 +41,8 @@ export function normalizePlan(
   entries: BookEntry[],
   from: number,
   total: number,
+  /** Numéro du premier chapitre proposé (une suite continue le tome précédent). */
+  firstNumber = 1,
 ): Array<{ turn_start: number; turn_end: number; title: string }> {
   if (entries.length === 0) return [];
   const out: Array<{ turn_start: number; turn_end: number; title: string }> = [];
@@ -63,7 +65,7 @@ export function normalizePlan(
     out.push({
       turn_start: start,
       turn_end: end,
-      title: cleanTitle(p.title) ?? `Chapitre ${out.length + 1}`,
+      title: cleanTitle(p.title) ?? `Chapitre ${firstNumber + out.length}`,
     });
     start = end;
   }

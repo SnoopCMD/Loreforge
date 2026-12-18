@@ -33,7 +33,7 @@
 
   function exportMarkdown() {
     if (!book) return;
-    downloadText(`${fileSlug(book.title)}.md`, bookMarkdown(book.title, book.chapters, subtitle));
+    downloadText(`${fileSlug(book.title)}.md`, bookMarkdown(book.title, book.chapters, subtitle, book.chapter_offset ?? 0));
   }
 </script>
 
@@ -57,7 +57,7 @@
       <header class="cover">
         <Eyebrow text="Le livre de la partie" />
         <h1>{book.title}</h1>
-        {#if subtitle}<p class="subtitle">{subtitle}</p>{/if}
+        {#if subtitle}<p class="subtitle">{subtitle}{(book.episode ?? 1) > 1 ? ` · Tome ${book.episode}` : ""}</p>{:else if (book.episode ?? 1) > 1}<p class="subtitle">Tome {book.episode}</p>{/if}
       </header>
 
       {#if book.chapters.length === 0}
@@ -66,14 +66,14 @@
         <nav class="toc" aria-label="Sommaire">
           <ol>
             {#each book.chapters as c, i (c.chapter_index)}
-              <li><button type="button" onclick={() => jump(i)}><span class="num">{i + 1}</span> {c.title}</button></li>
+              <li><button type="button" onclick={() => jump(i)}><span class="num">{(book.chapter_offset ?? 0) + i + 1}</span> {c.title}</button></li>
             {/each}
           </ol>
         </nav>
 
         {#each book.chapters as c, i (c.chapter_index)}
           <section class="chapter" id={`chapitre-${i}`}>
-            <p class="label">Chapitre {i + 1}</p>
+            <p class="label">Chapitre {(book.chapter_offset ?? 0) + i + 1}</p>
             <h2>{c.title}</h2>
             <div class="story">{@html chapterHtml(c.text_md)}</div>
           </section>

@@ -16,12 +16,18 @@ export function chapterHtml(md: string): string {
 }
 
 /** Le livre entier en Markdown (chapitres écrits seulement). */
-export function bookMarkdown(title: string, chapters: BookChapter[], subtitle?: string | null): string {
+export function bookMarkdown(
+  title: string,
+  chapters: BookChapter[],
+  subtitle?: string | null,
+  /** Chapitres des tomes précédents : une suite numérote à leur suite. */
+  offset = 0,
+): string {
   const parts = [`# ${title}`];
   if (subtitle) parts.push(`*${subtitle}*`);
   chapters.forEach((c, i) => {
     if (!c.text_md) return;
-    parts.push(`## Chapitre ${i + 1} — ${c.title}`, c.text_md.trim());
+    parts.push(`## Chapitre ${offset + i + 1} — ${c.title}`, c.text_md.trim());
   });
   return parts.join("\n\n") + "\n";
 }

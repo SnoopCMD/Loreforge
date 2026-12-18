@@ -11,7 +11,12 @@
 import type { Journal } from "./journal";
 
 /** Plafond du récapitulatif hérité : il s'ajoute au prompt de chaque tour. */
-export const MAX_PREVIOUSLY_CHARS = 8000;
+export const MAX_PREVIOUSLY_CHARS = 14000;
+/** Le récit tiré du livre : la part du lion du récapitulatif. */
+export const MAX_BOOK_RECAP_CHARS = 9000;
+/** Ce que le rédacteur du récapitulatif lit du livre, au plus. */
+const MAX_BOOK_SOURCE_CHARS = 600_000;
+const MAX_LOOSE_TURNS_CHARS = 80_000;
 export const MAX_EVENT_CHARS = 500;
 /** Événements en attente à la fois : au-delà, l'auteur écrit un scénario. */
 export const MAX_PENDING_EVENTS = 3;
@@ -28,6 +33,8 @@ export interface PreviousSession {
   trame: string | null;
   /** Résumé de fin de partie (/finish), s'il existe. */
   summaryMd: string | null;
+  /** « Précédemment », rédigé d'après le livre : remplace résumé et actes. */
+  bookRecap?: string | null;
   acts: Array<{ act_index: number; title: string | null; context_summary_md: string }>;
   facts: string[];
   journal: Journal | null;
@@ -44,7 +51,8 @@ const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max).trimE
  */
 export function buildPreviously(prev: PreviousSession): string {
   const parts: string[] = [];
-  if (prev.summaryMd?.trim()) parts.push(`### Résumé\n${prev.summaryMd.trim()}`);
+  if (prev.bookRecap?.trim()) parts.push(clip(prev.bookRecap.trim(), MAX_BOOK_RECAP_CHARS));
+  else if (prev.summaryMd?.trim()) parts.push(`### Résumé\n${prev.summaryMd.trim()}`);
   else if (prev.acts.length) {
     parts.push(
       prev.acts
@@ -203,4 +211,74 @@ export function markDelivered(direction: Direction, sentAt: number, turn: number
       e.delivered_turn === null && e.created_at <= sentAt ? { ...e, delivered_turn: turn } : e,
     ),
   };
+}
+
+// ── Le livre comme source du récapitulatif ──────────────────────────────
+
+export interface RecapChapter {
+  number: number;
+  title: string;
+  text: string;
+}
+
+/**
+ * Commande du « Précédemment » d'une suite, rédigé d'après le livre de
+ * l'épisode : la version la plus riche de ce qui s'est passé (dialogues,
+ * relations, noms). Appelé UNE fois, à la création de la suite ; le résultat
+ * est figé dans son prompt système, jamais le livre entier.
+ */
+export function buildBookRecapMessage(input: {
+  bibleTitle: string;
+  characterName: string | null;
+  chapters: RecapChapter[];
+  /** Ce qui a été joué après le dernier chapitre écrit, en transcription. */
+  looseTurns: string | null;
+}): string {
+  // Trop long : les DERNIERS chapitres comptent le plus pour la suite.
+  let chapters = input.chapters;
+  let dropped = 0;
+  while (chapters.length > 1 && chapters.reduce((n, c) => n + c.text.length, 0) > MAX_BOOK_SOURCE_CHARS) {
+    chapters = chapters.slice(1);
+    dropped++;
+  }
+  const book = chapters
+    .map((c) => `## Chapitre ${c.number} — ${c.title}\n\n${c.text.trim()}`)
+    .join("\n\n");
+  const loose = input.looseTurns?.trim()
+    ? `
+
+Après le dernier chapitre, la partie a continué ; voici la transcription de
+ce qui n'a pas encore été mis en roman (JOUEUR / MJ) :
+<<<TRANSCRIPTION
+${input.looseTurns.trim().slice(-MAX_LOOSE_TURNS_CHARS)}
+TRANSCRIPTION>>>`
+    : "";
+  const hero = input.characterName ? `Le héros s'appelle ${input.characterName}. ` : "";
+  return `Voici le livre d'une partie de jeu de rôle jouée dans l'univers « ${input.bibleTitle} ». ${hero}Une SUITE va être jouée, avec le même personnage.
+${dropped ? `(Les ${dropped} premiers chapitres ont été omis faute de place.)\n` : ""}
+<<<LIVRE
+${book}
+LIVRE>>>${loose}
+
+Rédige le « Précédemment » que le meneur de jeu de la suite gardera sous les
+yeux pendant toute la partie. Il n'a lu ni le livre ni la partie : tout ce
+qu'il saura vient de toi. En Markdown, ces sections exactement :
+
+### L'histoire jusqu'ici
+Le récit condensé, dans l'ordre, au passé : les événements qui comptent,
+les choix du héros et leurs conséquences. Pas de style, de la clarté.
+### Personnages
+Chaque personnage qui compte (compagnons, alliés, rivaux, ennemis) : qui il
+est, ce qui le lie au héros, où il en est à la fin. Noms exacts.
+### Ce que le héros a et sait
+Compagnons, objets, pouvoirs, secrets appris, réputation.
+### Fils ouverts
+Promesses, menaces, mystères et quêtes en suspens, du plus brûlant au plus
+lointain.
+### Ton et motifs
+Deux ou trois phrases : le registre de la partie, ses images et ses
+répliques qui reviennent, ce que la suite doit garder.
+
+Au plus 1 500 mots en tout. N'invente rien qui ne soit dans le livre ou la
+transcription. Réponds par le Markdown seul.`;
 }

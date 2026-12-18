@@ -1,13 +1,16 @@
 // Continuité : choix décisifs (rares, jamais forcés), ajouts de l'auteur en
 // cours de partie (événements, fil rouge revu) et suites de partie.
 
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   assertAnthropicMockConsumed,
   installAnthropicMock,
   lastAnthropicRequest,
   mockAnthropicScene,
+  mockAnthropicStream,
+  mockAnthropicText,
+  unmockedAnthropicCalls,
 } from "./anthropic-mock";
 import { demotePivot, normalizeScene, renderChoices, sceneIsOpen } from "../src/sessions/scene";
 import {
@@ -328,5 +331,71 @@ describe("suites de partie", () => {
     expect(del.status).toBe(200);
     const after = await getJson<{ sessions: Array<{ id: string; sequel_of: string | null }> }>(cookie, "/api/sessions");
     expect(after.sessions.find((s) => s.id === suite)?.sequel_of).toBeNull();
+  });
+});
+
+describe("saga — le livre continue d'un épisode à l'autre", () => {
+  it("rédige le précédemment d'après le livre, numérote à la suite et prolonge les pistes", async () => {
+    const { cookie, id } = await soloSession("saga@example.com");
+    mockAnthropicScene(["L'œuf craque sous tes doigts."], scene());
+    await (await post(cookie, `/api/sessions/${id}/setup`, { answers: [] })).text();
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO session_chapters (session_id, chapter_index, title, turn_start, turn_end, text_md, written_at, created_at, updated_at)
+         VALUES (?, 0, 'L''éclosion', 0, 1, 'Braise naquit dans la cendre.', ?, ?, ?)`,
+      ).bind(id, now, now, now),
+      env.DB.prepare(
+        `INSERT INTO session_chapters (session_id, chapter_index, title, turn_start, turn_end, text_md, written_at, created_at, updated_at)
+         VALUES (?, 1, 'Le premier cours', 1, 2, 'Le professeur Sorel ferma la porte du labo derrière eux.', ?, ?, ?)`,
+      ).bind(id, now, now, now),
+    ]);
+    // Joué après le dernier chapitre : le précédemment doit le couvrir aussi.
+    mockAnthropicScene(["Braise mord le rival."], scene());
+    await (await post(cookie, `/api/sessions/${id}/turn`, { player_input: "Je défie le rival" })).text();
+
+    mockAnthropicText("### L'histoire jusqu'ici\nLe héros a fait éclore Braise et défié son rival.");
+    const created = await post(cookie, "/api/sessions", { sequel_of: id });
+    expect(created.status).toBe(201);
+    const recapAsk = JSON.stringify(lastAnthropicRequest()!.messages);
+    expect(recapAsk).toContain("## Chapitre 1 — L'éclosion");
+    expect(recapAsk).toContain("Le professeur Sorel ferma la porte");
+    expect(recapAsk).toContain("Je défie le rival");
+    const { session_id: suite } = (await created.json()) as { session_id: string };
+
+    // Une seconde suite sans que le livre ait bougé : pas de nouvel appel.
+    const calls = unmockedAnthropicCalls();
+    expect((await post(cookie, "/api/sessions", { sequel_of: id })).status).toBe(201);
+    expect(unmockedAnthropicCalls()).toBe(calls);
+
+    // Pistes de fil rouge : elles prolongent l'épisode précédent.
+    mockAnthropicText(JSON.stringify({ trames: ["Battre le rival au tournoi.", "Suivre Sorel à la capitale."] }));
+    const ideas = await post(cookie, `/api/sessions/${suite}/trame/suggest`);
+    expect(ideas.status).toBe(200);
+    const trameAsk = JSON.stringify(lastAnthropicRequest()!.messages);
+    expect(trameAsk).toContain("PRÉCÉDEMMENT");
+    expect(trameAsk).toContain("défié son rival");
+    expect(trameAsk).toContain("épisode 2 de la saga");
+
+    mockAnthropicScene(["Un an a passé."], scene());
+    await (await post(cookie, `/api/sessions/${suite}/setup`, { answers: [] })).text();
+    expect(systemText()).toContain("Le héros a fait éclore Braise et défié son rival.");
+
+    type BookRes = {
+      chapters: Array<{ title: string; text_md: string | null }>;
+      saga: { episode: number; chapter_offset: number; previous: { id: string } | null; next: { id: string } | null };
+    };
+    const book = await getJson<BookRes>(cookie, `/api/sessions/${suite}/book`);
+    expect(book.saga).toMatchObject({ episode: 2, chapter_offset: 2, previous: { id }, next: null });
+    const parentBook = await getJson<BookRes>(cookie, `/api/sessions/${id}/book`);
+    expect(parentBook.saga.next?.id).toBe(suite);
+
+    const cut = await post(cookie, `/api/sessions/${suite}/book/cut`, {});
+    expect(((await cut.json()) as BookRes).chapters[0].title).toBe("Chapitre 3");
+    mockAnthropicStream(["Un an plus tard, Braise avait grandi."]);
+    await (await post(cookie, `/api/sessions/${suite}/book/chapters/0/write`)).text();
+    const writeAsk = JSON.stringify(lastAnthropicRequest()!.messages);
+    expect(writeAsk).toContain("chapitre 3, « Chapitre 3 »");
+    expect(writeAsk).toContain("Le professeur Sorel ferma la porte du labo derrière eux.");
   });
 });

@@ -1164,6 +1164,16 @@ export interface Book {
   total: number;
   /** Début de la partie pas encore mise en chapitre. */
   open_start: number;
+  /** Saga : tome d'avant, tome d'après, numérotation continue des chapitres. */
+  saga?: BookSaga;
+}
+
+export interface BookSaga {
+  episode: number;
+  previous: { id: string; episode: number } | null;
+  next: { id: string; episode: number } | null;
+  /** Chapitres des tomes précédents : le premier d'ici porte ce numéro + 1. */
+  chapter_offset: number;
 }
 
 export interface BookEntry {
@@ -1211,6 +1221,9 @@ export interface PublicBook {
   title: string;
   character_name: string | null;
   finished: boolean;
+  /** Rang du tome dans la saga, et chapitres des tomes précédents. */
+  episode?: number;
+  chapter_offset?: number;
   chapters: Array<{ chapter_index: number; title: string; text_md: string }>;
 }
 export const getPublicBook = (token: string) => request<PublicBook>(`/books/${encodeURIComponent(token)}`);

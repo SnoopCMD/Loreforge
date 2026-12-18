@@ -82,7 +82,9 @@ import {
 } from "./journal";
 import { listEntries } from "../codex/db";
 import { assembleMessages } from "./history";
+import { loadSaga, previousEpisodeTail } from "./saga";
 import {
+  buildBookRecapMessage,
   buildDirectionContext,
   markDelivered,
   normalizeEvent,
@@ -258,6 +260,8 @@ const MAX_STARTING_ITEMS_TOKENS = 1500;
 const MAX_ROLL_AUDIT_TOKENS = 1500;
 /** Appels annexes sur Haiku : verdicts courts, pas de longue réflexion. */
 const SIDE_EFFORT = "low" as const;
+/** « Précédemment » d'une suite : ~1 500 mots, réflexion comprise. */
+const MAX_RECAP_TOKENS = 8000;
 
 /**
  * Fiche lore rédigée, gardée dans le stockage du DO. L'entrée porte la
@@ -555,6 +559,9 @@ export class GameSession extends DurableObject<Env> {
         characterId: request.headers.get("x-lf-character-id") || null,
       };
 
+      if (request.method === "GET" && path === "/previously") {
+        return json({ previously: meta.previously ?? null, episode: meta.episode ?? 1 });
+      }
       if (request.method === "GET" && path === "/sequel-source") {
         return await this.sequelSource(meta);
       }
@@ -3374,6 +3381,66 @@ export class GameSession extends DurableObject<Env> {
    * Ce qu'une suite hérite de cette partie : son histoire résumée, ses faits,
    * ses quêtes ouvertes et son sac. Lu par la route de création de la suite.
    */
+  /**
+   * « Précédemment » rédigé d'après le livre, s'il a des chapitres écrits.
+   * Un appel au modèle, mémorisé : une seconde suite créée sans que le livre
+   * ait bougé le réutilise. Null sans livre ou en cas d'échec — le
+   * récapitulatif retombe alors sur le résumé et les actes.
+   */
+  private async bookRecap(meta: SessionMeta): Promise<string | null> {
+    const written = (await this.chapterRows(meta)).filter((c) => c.text_md?.trim());
+    if (written.length === 0 || !this.env.ANTHROPIC_API_KEY) return null;
+    const total = await this.storedTurnCount();
+    const lastEnd = written.at(-1)!.turn_end;
+    const signature = `${written.map((c) => `${c.chapter_index}:${c.written_at}`).join(",")}|${total}`;
+    const cached = await this.ctx.storage.get<{ signature: string; text: string }>("sequel_recap");
+    if (cached?.signature === signature) return cached.text;
+
+    const offset = await this.chapterOffset(meta);
+    const loose = (await this.bookEntries({ start: lastEnd, end: total }))
+      .map((e) => `${e.role === "user" ? "JOUEUR" : "MJ"} : ${e.text}`)
+      .join("\n\n");
+    try {
+      const client = new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY });
+      const response = await client.messages.create(
+        {
+          model: NARRATION_MODEL,
+          output_config: { effort: SIDE_EFFORT },
+          max_tokens: MAX_RECAP_TOKENS,
+          messages: [
+            {
+              role: "user",
+              content: buildBookRecapMessage({
+                bibleTitle: meta.bibleTitle,
+                characterName: meta.characterName,
+                chapters: written.map((c) => ({
+                  number: offset + c.chapter_index + 1,
+                  title: c.title,
+                  text: c.text_md!,
+                })),
+                looseTurns: loose || null,
+              }),
+            },
+          ],
+        },
+        { maxRetries: 1 },
+      );
+      this.logUsage("précédemment", meta.sessionId, response.usage);
+      if (response.stop_reason === "refusal") return null;
+      const text = response.content
+        .filter((b) => b.type === "text")
+        .map((b) => b.text)
+        .join("")
+        .trim();
+      if (!text) return null;
+      await this.ctx.storage.put("sequel_recap", { signature, text });
+      return text;
+    } catch (err) {
+      console.error(`[game-session] précédemment ${meta.sessionId} :`, err);
+      return null;
+    }
+  }
+
   private async sequelSource(meta: SessionMeta): Promise<Response> {
     const state = await this.loadState(meta);
     const journal = readJournal(await this.ctx.storage.get("journal"));
@@ -3386,6 +3453,7 @@ export class GameSession extends DurableObject<Env> {
       characterName: meta.characterName,
       trame: await this.liveTrame(meta),
       summaryMd: row?.summary_md ?? null,
+      bookRecap: await this.bookRecap(meta),
       acts: await this.closedActs(),
       facts: state.facts,
       journal,
@@ -3650,7 +3718,15 @@ export class GameSession extends DurableObject<Env> {
     const chapters = await this.chapterRows(meta);
     const total = await this.storedTurnCount();
     const openStart = chapters.at(-1)?.turn_end ?? 0;
-    return json({ chapters, total, open_start: openStart });
+    // Saga : le tome d'avant, celui d'après, et la numérotation continue.
+    const saga = await loadSaga(this.env.DB, meta.sessionId);
+    return json({ chapters, total, open_start: openStart, saga });
+  }
+
+  /** Chapitres des épisodes précédents : une suite numérote à leur suite. */
+  private async chapterOffset(meta: SessionMeta): Promise<number> {
+    if (!meta.sequelOf) return 0;
+    return (await loadSaga(this.env.DB, meta.sessionId)).chapter_offset;
   }
 
   private async bookTranscript(url: URL): Promise<Response> {
@@ -3671,7 +3747,9 @@ export class GameSession extends DurableObject<Env> {
     if (!Number.isInteger(end) || end <= start || end > total) {
       return json({ error: "invalid_cut" }, 400);
     }
-    const title = cleanTitle(input.title) ?? `Chapitre ${chapters.length + 1}`;
+    const title =
+      cleanTitle(input.title) ??
+      `Chapitre ${(await this.chapterOffset(meta)) + chapters.length + 1}`;
     const now = Date.now();
     await this.env.DB.prepare(
       `INSERT INTO session_chapters
@@ -3704,6 +3782,7 @@ export class GameSession extends DurableObject<Env> {
       ),
     ];
     let start = 0;
+    const offset = await this.chapterOffset(meta);
     for (const [i, raw] of (input.chapters as unknown[]).entries()) {
       const cut = (raw ?? {}) as { turn_end?: unknown; title?: unknown };
       const end = Number(cut.turn_end);
@@ -3711,7 +3790,7 @@ export class GameSession extends DurableObject<Env> {
         return json({ error: "invalid_cuts" }, 400);
       }
       const kept = old.get(`${start}-${end}`);
-      const title = cleanTitle(cut.title) ?? kept?.title ?? `Chapitre ${i + 1}`;
+      const title = cleanTitle(cut.title) ?? kept?.title ?? `Chapitre ${offset + i + 1}`;
       statements.push(
         this.env.DB.prepare(
           `INSERT INTO session_chapters
@@ -3805,12 +3884,16 @@ export class GameSession extends DurableObject<Env> {
     if (entries.length === 0) return json({ error: "chapter_empty" }, 409);
 
     const previous = chapters.find((c) => c.chapter_index === index - 1);
+    // Premier chapitre d'une suite : il enchaîne sur la fin du tome précédent.
+    const previousText =
+      previous?.text_md ??
+      (index === 0 && meta.sequelOf ? await previousEpisodeTail(this.env.DB, meta.sequelOf) : null);
     const content = buildChapterMessage({
-      number: index + 1,
+      number: (await this.chapterOffset(meta)) + index + 1,
       title: chapter.title,
       characterName: meta.characterName,
       entries,
-      previousTail: previous?.text_md ? tailOf(previous.text_md, 1500) : null,
+      previousTail: previousText ? tailOf(previousText, 1500) : null,
     });
 
     const { readable, writable } = new TransformStream();
@@ -3964,7 +4047,8 @@ export class GameSession extends DurableObject<Env> {
       return json({ error: "plan_failed" }, 502);
     }
 
-    return json({ from, chapters: normalizePlan(plan, entries, from, total) });
+    const first = (await this.chapterOffset(meta)) + chapters.length + 1;
+    return json({ from, chapters: normalizePlan(plan, entries, from, total, first) });
   }
 
   /**
