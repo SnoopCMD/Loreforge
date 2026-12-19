@@ -13,6 +13,7 @@ import { writing } from "./bibles/writing-routes";
 import { sheetRoutes } from "./characters/sheet-routes";
 import { characters } from "./characters/routes";
 import { sessions } from "./sessions/routes";
+import { admin } from "./admin/routes";
 import { tts } from "./tts/routes";
 import { publicBooks } from "./sessions/public-book";
 
@@ -34,6 +35,7 @@ app.route("/api/bibles", writing);
 app.route("/api/bibles", bibles);
 app.route("/api/characters", characters);
 app.route("/api/sessions", sessions);
+app.route("/api/admin", admin);
 // Sans compte : un livre partagé se lit par son seul lien.
 app.route("/api/books", publicBooks);
 app.route("/api/tts", tts);

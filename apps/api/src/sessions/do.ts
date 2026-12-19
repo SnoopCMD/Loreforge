@@ -113,6 +113,7 @@ import {
   ttsConfigured,
 } from "../tts/cartesia";
 import { loadMoodboardAnnex } from "../bibles/moodboard-context";
+import { rewind } from "./rewind";
 import {
   assignSeats,
   resolveSeat,
@@ -564,6 +565,14 @@ export class GameSession extends DurableObject<Env> {
         characterId: request.headers.get("x-lf-character-id") || null,
       };
 
+      // Administration (retour en arrière) : routes internes, que seul le
+      // Worker atteint, derrière le jeton d'administration.
+      if (request.method === "GET" && path === "/admin/turns") {
+        return await this.adminTurns();
+      }
+      if (request.method === "POST" && path === "/admin/rewind") {
+        return await this.adminRewind(meta, await readJson(request));
+      }
       if (request.method === "GET" && path === "/previously") {
         return json({ previously: meta.previously ?? null, episode: meta.episode ?? 1 });
       }
@@ -4262,6 +4271,127 @@ export class GameSession extends DurableObject<Env> {
    * le préfixe tient ; cache_creation qui repart à chaque tour = il a décroché.
    * À garder avant d'ajouter le multi-joueurs, qui quadruplera les tours.
    */
+  // ── Administration : retour en arrière (jamais offert au joueur) ──────────
+
+  /** Les tours de la partie, abrégés, pour choisir le point de retour. */
+  private async adminTurns(): Promise<Response> {
+    const map = await this.ctx.storage.list<StoredTurn>({ prefix: "turn:" });
+    const turns = [...map.values()].map((t, index) => {
+      const scene = t.role === "assistant" && t.scene ? normalizeScene(t.scene.input) : null;
+      return {
+        index,
+        role: t.role,
+        text: (t.role === "assistant" ? (t.model_text ?? t.text) : t.text).slice(0, 1200),
+        ...(scene
+          ? {
+              choices: scene.choices.flatMap((g) => g.options),
+              pivot: scene.pivot?.title ?? null,
+              roll: scene.roll ? scene.roll.request.reason : null,
+            }
+          : {}),
+      };
+    });
+    return json({
+      stored: (await this.ctx.storage.get<number>("turn_count_stored")) ?? 0,
+      act_start_index: await this.actStartIndex(),
+      turns,
+    });
+  }
+
+  /**
+   * Ramène une partie solo à la fin du tour `keep` (nombre de tours stockés
+   * gardés). Les tours retirés et l'état d'avant sont mis de côté dans le
+   * stockage, au cas où.
+   */
+  private async adminRewind(meta: SessionMeta, body: unknown): Promise<Response> {
+    if ((meta.mode ?? "solo") !== "solo") return json({ error: "solo_only" }, 409);
+    if (meta.status !== "playing") return json({ error: "invalid_status" }, 409);
+    if (await this.lockHeld()) return json({ error: "turn_locked" }, 409);
+    const keep = (body as { keep?: unknown })?.keep;
+    if (typeof keep !== "number") return json({ error: "invalid_keep" }, 400);
+    if ((await this.actStartIndex()) > keep) return json({ error: "act_closed_after" }, 409);
+    const chapter = await this.env.DB.prepare(
+      `SELECT 1 FROM session_chapters WHERE session_id = ? AND turn_end > ? LIMIT 1`,
+    )
+      .bind(meta.sessionId, keep)
+      .first();
+    if (chapter) return json({ error: "chapter_after" }, 409);
+
+    const map = await this.ctx.storage.list<StoredTurn>({ prefix: "turn:" });
+    const keys = [...map.keys()];
+    const turns = [...map.values()];
+    const state = await this.loadState(meta);
+    const journal = readJournal(await this.ctx.storage.get("journal"));
+    const inventions =
+      (await this.ctx.storage.get<Array<{ axis: string; content: string; turn: number }>>("inventions")) ?? [];
+    let initialSkills: SkillEntry[] = [];
+    if (meta.characterId) {
+      const row = await this.env.DB.prepare(`SELECT skills_json FROM characters WHERE id = ?`)
+        .bind(meta.characterId)
+        .first<{ skills_json: string | null }>();
+      try {
+        initialSkills = sanitizeSkills(JSON.parse(row?.skills_json ?? "[]"));
+      } catch {
+        initialSkills = [];
+      }
+    }
+
+    const result = rewind({
+      state,
+      journal,
+      inventions,
+      turns,
+      keep,
+      characterKey: stateKey(meta.characterId),
+      initialSkills,
+    });
+    if (!result.ok) return json({ error: result.error }, 409);
+
+    // Écran de scène : la dernière scène gardée, reliée au codex.
+    const refs = result.lastScene ? resolveSceneRefs(result.lastScene, await this.ensureCodex(meta.bibleId)) : null;
+    const direction = readDirection(await this.ctx.storage.get("direction"));
+    direction.events = direction.events.map((e) =>
+      e.delivered_turn !== null && e.delivered_turn > result.turn ? { ...e, delivered_turn: null } : e,
+    );
+    const lastPivot = (await this.ctx.storage.get<number>("last_pivot_turn")) ?? null;
+
+    await this.ctx.storage.put({
+      [`rewind_backup:${Date.now()}`]: {
+        keep,
+        removed: turns.slice(keep),
+        state,
+        journal,
+        inventions,
+      },
+      state: result.state,
+      journal: result.journal,
+      inventions: result.inventions,
+      turn_count_stored: keep,
+      direction,
+      ...(refs ? { scene_refs: refs } : {}),
+      ...(result.lastScene
+        ? {
+            last_scene: {
+              location: result.lastScene.location,
+              present: result.lastScene.present,
+              hotspots: result.lastScene.hotspots,
+              choices: result.lastScene.choices,
+              pivot: result.lastScene.pivot,
+              refs,
+              talk: null,
+            },
+          }
+        : {}),
+    });
+    // L'API de stockage efface au plus 128 clés à la fois.
+    const doomed = keys.slice(keep);
+    for (let i = 0; i < doomed.length; i += 128) await this.ctx.storage.delete(doomed.slice(i, i + 128));
+    if (lastPivot !== null && lastPivot > result.turn) await this.ctx.storage.delete("last_pivot_turn");
+    await this.ctx.storage.delete("resolving_actions");
+    console.log(`[game-session] retour en arrière ${meta.sessionId} : ${turns.length} → ${keep} tours stockés`);
+    return json({ ok: true, stored: keep, turn: result.turn, removed: turns.length - keep });
+  }
+
   /**
    * Dernier état d'une génération, gardé une semaine dans KV : les logs du
    * Worker ne sont pas toujours consultables, KV se lit depuis wrangler.

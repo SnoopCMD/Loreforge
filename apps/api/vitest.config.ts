@@ -18,6 +18,7 @@ export default defineConfig(async () => {
             // Clé factice : les appels Anthropic sont interceptés par
             // fetchMock dans les tests, jamais émis réellement.
             ANTHROPIC_API_KEY: "test-key",
+            ADMIN_TOKEN: "test-admin-token-0123456789abcdef0123",
           },
         },
       }),
