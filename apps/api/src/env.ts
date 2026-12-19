@@ -23,6 +23,9 @@ export interface Env {
   CARTESIA_API_KEY?: string;
   // Voix française par défaut ; surchargeable via var CARTESIA_VOICE_ID.
   CARTESIA_VOICE_ID?: string;
+  // Secret (wrangler secret put ADMIN_TOKEN) — routes /api/admin. Absent :
+  // ces routes répondent 404, comme si elles n'existaient pas.
+  ADMIN_TOKEN?: string;
 }
 
 export interface User {
