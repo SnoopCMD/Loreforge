@@ -111,6 +111,10 @@ restées ouvertes sont autant de fils à reprendre — sans obligation de les
 reprendre tous dès la première scène.
 La scène 1 ouvre un nouvel épisode : un peu de temps a pu passer, mais le
 monde et les conséquences sont ceux que la partie précédente a laissés.
+Entre deux épisodes, l'auteur a pu retravailler le canon et les fiches : ce
+récapitulatif dit ce qui s'est PASSÉ, pas ce que sont les pouvoirs ou les
+personnages aujourd'hui. Là où il diverge du canon ou des fiches du codex
+fournies à chaque tour, ce sont eux qui font foi.
 
 ${previously}`;
 }

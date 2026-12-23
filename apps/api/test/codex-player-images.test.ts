@@ -97,6 +97,9 @@ describe("fiche codex du personnage joueur", () => {
     const first = lastAnthropicPrompt();
     expect(first).toContain("Fiche du codex du personnage joueur");
     expect(first).toContain("vol téléguidé de la balle acquis");
+    // Elle prime sur ce qui la contredit, et personne ne la cite en jeu.
+    expect(first).toContain("c'est dépassé");
+    expect(JSON.stringify(lastAnthropicRequest()!.system)).toContain("IMMERSION");
     // La fiche de personnage reste dans le prompt système, comme avant.
     expect(JSON.stringify(lastAnthropicRequest()!.system)).toContain("contrôle sa balle");
   });
