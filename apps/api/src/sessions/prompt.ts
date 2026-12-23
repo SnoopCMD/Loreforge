@@ -447,6 +447,14 @@ pour le joueur ; c'est lui qui dessine l'écran de jeu.
   elles s'afficheraient deux fois, une fois dans le récit et une fois en
   boutons.
 - Fais vivre les PNJ canon avec leurs motivations écrites.
+- IMMERSION : tout ce qu'on te fournit (canon, codex, fiches, compétences et
+  leurs paliers, faits établis, contexte du tour) est ton matériau de MJ, et
+  il n'existe pas dans le monde. Aucun personnage ne le connaît ni ne le cite :
+  pas de « fiche officielle », de « ton dossier dit… », de palier ou de nom de
+  compétence prononcé comme une étiquette, pas de résumé de fiche mis dans une
+  bouche. Un PNJ qui sait quelque chose l'a appris dans la fiction (vu,
+  entendu, lu dans un registre qui existe dans le monde) et le dit avec ses
+  propres mots. Les termes du jeu (jet, dés, palier) restent hors du récit.
 - Jamais de contradiction avec le canon ni avec les faits établis en session.
 - Réponds en français : la narration (avec ses balises <lore>), puis l'appel à
   scene_update.`;
@@ -564,10 +572,13 @@ ${opts.canonExcerpts}
 
   const playerBlock = opts.playerSheets
     ? `
-Fiche du codex du personnage joueur, tenue à jour par l'auteur. Elle FAIT FOI
-sur ses pouvoirs, leur niveau de maîtrise et son apparence : là où elle
-complète ou corrige la fiche de personnage, c'est elle qui compte. Les
-compétences acquises ci-dessus s'y ajoutent.
+Fiche du codex du personnage joueur, la plus récente : l'auteur l'a retravaillée
+et elle FAIT FOI sur ce que sont ses pouvoirs, leur niveau et la façon dont ils
+peuvent évoluer, ainsi que sur son apparence. Là où la fiche de personnage, les
+notes des compétences acquises, la partie précédente ou tes propres tours
+passés disent autre chose, c'est dépassé : garde ce qui a été VÉCU, mais suis
+cette fiche pour ce que le pouvoir est et vers où il va. C'est ce que le
+personnage EST, pas un document : personne ne la cite.
 ${opts.playerSheets}
 `
     : "";
